@@ -170,7 +170,8 @@ Install the sample agents on the server:
 ```bash
 cd /opt/marketo-agent-hub
 for p in data_doctor data_health_scan designer lead_finder icp_finder \
-         reader_researcher proof_librarian moment_scout moment_writer; do
+         reader_researcher proof_librarian moment_scout moment_writer \
+         event_producer daily_reviewer; do
   docker compose exec backend python -m app.presets $p
 done
 ```
@@ -206,6 +207,44 @@ docker compose up -d --build
 ```
 
 Database changes apply automatically on start-up.
+
+## 10. Letting other apps start agents (triggers, optional)
+
+A **trigger** lets another app start an agent by calling the hub, for example your invoicing app
+when a deposit is late. Each call becomes an ordinary task, so approvals still apply.
+
+**Make one:** on the board, open **Triggers** → **New trigger**. Pick the agent and say what it
+should do with the data it's sent. The hub then shows the trigger's address and **secret once**.
+Put the secret in the other app's settings, never in code or chat. Use the flask button to send a
+test from the hub.
+
+**Let apps on the internet reach it.** With Tailscale (option B) the hub is private, so an app on
+Vercel can't call it. Tailscale **Funnel** can make *only the trigger addresses* public, while
+the rest of the hub stays private:
+
+1. In the Tailscale admin page, allow Funnel for the server. Follow Tailscale's current Funnel
+   guide.
+2. On the server:
+   ```bash
+   tailscale funnel --bg --https=443 --set-path=/api/hooks http://127.0.0.1:8000/api/hooks
+   tailscale funnel status
+   ```
+3. **Check it** from a phone with Tailscale switched **off** (or any computer outside your
+   tailnet):
+   - Run `curl -i -X POST https://YOUR-HUB.ts.net/api/hooks/trg_test -H "X-Hub-Secret: x"`.
+     It should answer **401** "Unknown trigger or wrong secret". That means it works.
+     If it answers **404 Not Found**, the path is doubled: turn it off (below) and run the
+     command again ending in `http://127.0.0.1:8000` instead.
+   - Open `https://YOUR-HUB.ts.net/` in the browser. It should **not** load. If the hub's sign-in
+     page appears, the whole hub is public: turn Funnel off straight away and ask for help.
+4. To turn it off:
+   ```bash
+   tailscale funnel --https=443 --set-path=/api/hooks off
+   ```
+
+Each trigger refuses wrong secrets (and slows down repeated guesses), has a calls-per-hour limit,
+and can be paused. If a secret leaks, press the key button to make a new one; the old one stops
+working at once.
 
 ---
 

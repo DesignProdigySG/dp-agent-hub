@@ -386,6 +386,92 @@ class Schedule(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
 
 
+class Trigger(SQLModel, table=True):
+    """A task started by another app: POST /api/hooks/{id} with the trigger's secret. Each call
+    becomes an ordinary task for the trigger's agent, carrying the JSON that was sent."""
+
+    id: str = Field(default_factory=lambda: new_id("trg"), primary_key=True)
+    agent_id: str = Field(index=True)
+    title: str
+    description: str = Field(default="", sa_type=Text)
+    enabled: bool = True
+    secret_hash: str = ""  # sha256 of the secret; the secret itself is shown once, never stored
+    max_per_hour: int = 20
+    fired: list[str] = json_list_col()  # ISO times of calls in the last hour (the rate limit)
+    seen_keys: list[list[str]] = json_list_col()  # [Idempotency-Key, task id], most recent last
+    last_fired_at: datetime | None = Field(default=None, sa_type=TZ)
+    last_task_id: str | None = None
+    last_note: str = ""  # e.g. why a call was refused
+    created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+
+
+# --- Event tracker (app/tracker.py) -----------------------------------------------------------
+
+
+class TrackerEvent(SQLModel, table=True):
+    """An event being produced. Its plan, open items and change log hang off its id (a slug)."""
+
+    __tablename__ = "tracker_event"
+
+    id: str = Field(primary_key=True)  # e.g. "acme-gala-2027"
+    name: str
+    client: str = ""
+    event_date: date | None = Field(default=None, sa_type=Date)
+    status: str = "active"  # active | closed
+    notes: str = Field(default="", sa_type=Text)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+
+
+class PlanItem(SQLModel, table=True):
+    """One attribute of an event's plan, e.g. area "AV", field "screen size"."""
+
+    __tablename__ = "plan_item"
+    __table_args__ = (UniqueConstraint("event_id", "area", "field", name="uq_plan_item"),)
+
+    id: str = Field(default_factory=lambda: new_id("pln"), primary_key=True)
+    event_id: str = Field(index=True)
+    area: str
+    field: str
+    value: str = Field(default="", sa_type=Text)
+    status: str = "open"  # locked | estimate | open
+    last_source: str = ""
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+
+
+class OpenItem(SQLModel, table=True):
+    """Something the event is waiting on, from someone."""
+
+    __tablename__ = "open_item"
+
+    id: str = Field(default_factory=lambda: new_id("opn"), primary_key=True)
+    event_id: str = Field(index=True)
+    what: str = Field(sa_type=Text)
+    who_owes: str = ""
+    due_date: date | None = Field(default=None, sa_type=Date)
+    chase_count: int = 0
+    status: str = "open"  # open | done | cancelled
+    created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+
+
+class TrackerChange(SQLModel, table=True):
+    """The change log: one row per applied update, written by the tracker itself."""
+
+    __tablename__ = "tracker_change"
+
+    id: str = Field(default_factory=lambda: new_id("chg"), primary_key=True)
+    at: datetime = Field(default_factory=utcnow, sa_type=TZ, index=True)
+    event_id: str = Field(index=True)
+    source: str = ""  # e.g. "Email from venue, 2 Dec" or "manual"
+    summary: str = Field(default="", sa_type=Text)
+    fields: list[str] = json_list_col()  # what it touched, e.g. "AV / screen size"
+    decision: str = Field(default="", sa_type=Text)
+    agent_id: str | None = None
+    task_id: str | None = None
+
+
 # --- Data health scan (app/workflows/data_health) ------------------------------------------
 
 

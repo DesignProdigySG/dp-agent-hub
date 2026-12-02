@@ -16,6 +16,11 @@ The Reader-First team (DP's moments-based messaging; fetch_page and the client l
     python -m app.presets moment_scout       # target accounts -> verified moment cards
     python -m app.presets moment_writer      # a moment -> LinkedIn, emails, exec brief, video
 
+Event agents (the event tracker on the Events page):
+
+    python -m app.presets event_producer     # emails in -> one tracker update + draft replies
+    python -m app.presets daily_reviewer     # each morning -> a digest (read-only)
+
 An "add-on" preset (`addon=True`) never replaces anything: it adds its skills and its task
 template to an existing agent and leaves the rest of the agent as it is.
 
@@ -357,6 +362,49 @@ MOMENT_WRITER = Preset(
     tools=["find_client_docs", "save_client_doc"],
 )
 
+EVENT_PRODUCER = Preset(
+    agent={
+        "id": "event_producer",
+        "name": "Event Producer",
+        "title": "Keeps each event's tracker true and drafts the replies",
+        "color": "#3a86ff",
+        "character": "the-project-manager",
+        "home_zone": Zone.CAMPAIGNS,
+        "model_tier": "strong",
+        "memory_enabled": True,  # lessons about how to work; event facts live in the tracker
+        "instructions": _text("event_producer"),
+        "max_steps": 20,
+        "templates": [TaskTemplate(
+            title="Process this email",
+            description=(
+                "Event (if you know it): acme-gala-2027\n\n"
+                "Paste the email below (from, date, subject and text), or attach it or the "
+                "quote / invoice PDF.\n\n"
+                "---\n"),
+        )],
+    },
+    tools=["read_tracker", "update_tracker", "hand_off"],
+)
+
+DAILY_REVIEWER = Preset(
+    agent={
+        "id": "daily_reviewer",
+        "name": "Daily Reviewer",
+        "title": "Reads the event tracker cold each morning and writes a digest",
+        "color": "#8338ec",
+        "character": "the-auditor",
+        "home_zone": Zone.BREAK_ROOM,
+        "model_tier": "standard",
+        "instructions": _text("daily_reviewer"),
+        "max_steps": 8,
+        "templates": [TaskTemplate(
+            title="Morning event digest",
+            description="Write this morning's digest across the active events.",
+        )],
+    },
+    tools=["tracker_digest", "read_tracker"],  # read-only: it can't change anything
+)
+
 PRESETS = {"data_doctor": DATA_DOCTOR,
            "data_health_scan": DATA_HEALTH_SCAN,
            "designer": DESIGNER,
@@ -365,7 +413,9 @@ PRESETS = {"data_doctor": DATA_DOCTOR,
            "reader_researcher": READER_RESEARCHER,
            "proof_librarian": PROOF_LIBRARIAN,
            "moment_scout": MOMENT_SCOUT,
-           "moment_writer": MOMENT_WRITER}
+           "moment_writer": MOMENT_WRITER,
+           "event_producer": EVENT_PRODUCER,
+           "daily_reviewer": DAILY_REVIEWER}
 READER_FIRST = ("reader_researcher", "proof_librarian", "moment_scout", "moment_writer")
 
 # What converting an existing agent to a workflow preset replaces; its identity (name,

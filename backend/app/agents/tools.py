@@ -21,6 +21,7 @@ import asyncio
 import functools
 import logging
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Literal
 
 from langchain.tools import ToolRuntime
@@ -35,6 +36,7 @@ from app import (
     design,
     handoff,
     knowledge,
+    tracker,
     webfetch,
     websearch,
 )
@@ -159,6 +161,56 @@ async def save_client_doc(client: str, kind: str, subject: str, content: str,
                                           task_id=state.get("task_id"))
     except client_library.LibraryError as e:
         return {"error": str(e)}
+
+
+@tool
+async def read_tracker(event_id: str = "") -> dict:
+    """Read the event tracker. With no event_id, lists the events (id, name, client, date,
+    open and overdue counts). With an event_id, returns its plan (area, field, value, status:
+    locked / estimate / open), its open items (with ids, who owes them, due dates, chase
+    counts) and its recent change log. Read it before working on an event: it is the record
+    of what has been agreed."""
+    try:
+        if not event_id.strip():
+            return {"events": await asyncio.to_thread(tracker.list_events)}
+        return await asyncio.to_thread(tracker.snapshot, event_id)
+    except tracker.TrackerError as e:
+        return {"error": str(e)}
+
+
+@tool
+async def update_tracker(event_id: str, source: str, summary: str, runtime: ToolRuntime,
+                         plan: list[tracker.PlanChange] | None = None,
+                         new_open_items: list[tracker.NewOpenItem] | None = None,
+                         open_item_updates: list[tracker.OpenItemUpdate] | None = None,
+                         decision: str = "") -> dict:
+    """Propose ONE update to an event's tracker, covering everything one email or message
+    changes. A person approves it (and may edit it) first. source: where it came from, e.g.
+    "Email from venue (Jane), 2 Dec". summary: one or two sentences on what changed and why.
+    plan: values to set (area, field, value, status); a locked value needs unlock: true.
+    new_open_items: things now owed by someone (what, who_owes, due_date). open_item_updates:
+    by id, mark done / cancelled, move the due date or record a chase. decision: what was
+    decided, if anything. The change log entry is written automatically."""
+    state = runtime.state
+    try:
+        return await asyncio.to_thread(
+            tracker.apply, event_id, source=source, summary=summary, plan=plan,
+            open_new=new_open_items, open_update=open_item_updates, decision=decision,
+            agent_id=state.get("agent_id"), task_id=state.get("task_id"))
+    except tracker.TrackerError as e:
+        return {"error": str(e)}
+
+
+@tool
+async def tracker_digest(today: str = "") -> dict:
+    """This morning's facts across active events, worked out exactly: what changed in the
+    last 24 hours, overdue open items, items due today, items chased twice or more, and days
+    to go for each event. today: YYYY-MM-DD, or empty for today."""
+    try:
+        day = date.fromisoformat(today) if today.strip() else None
+    except ValueError:
+        return {"error": "today must be YYYY-MM-DD"}
+    return await asyncio.to_thread(tracker.digest, day)
 
 
 DEFAULT_LEAD_FIELDS = ["id", "email", "firstName", "lastName", "company", "title"]
@@ -341,6 +393,9 @@ HUB_TOOLS: list[BaseTool] = [
     _tag(fetch_page, "read", "Web", Zone.CAMPAIGNS),
     _tag(find_client_docs, "read", "Client library", None),
     _tag(save_client_doc, "write", "Client library", None),
+    _tag(read_tracker, "read", "Event tracker", None),
+    _tag(update_tracker, "write", "Event tracker", None),
+    _tag(tracker_digest, "read", "Event tracker", None),
     _tag(rest_get_leads, "read", "Marketo REST", Zone.DATABASE),
     _tag(rest_update_leads, "write", "Marketo REST", Zone.DATABASE),
     _tag(rest_add_leads_to_list, "write", "Marketo REST", Zone.CAMPAIGNS),

@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import type { ServerMessage } from '../types/contract'
 import { emptyHub, reduce, type HubData } from './reduce'
 
-export type View = 'board' | 'calendar' | 'spatial' | 'agents' | 'insights' | 'settings'
+export type View = 'board' | 'calendar' | 'events' | 'spatial' | 'agents' | 'insights' | 'settings'
 export type Theme = 'baseline' | 'dark' | 'forest'
 export const THEMES: { id: Theme; label: string }[] = [
   { id: 'baseline', label: 'Baseline' },

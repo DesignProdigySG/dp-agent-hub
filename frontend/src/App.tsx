@@ -16,8 +16,9 @@ import { SettingsView } from './views/settings/SettingsView'
 const SpatialView = lazy(() => import('./views/spatial/SpatialView'))
 const InsightsView = lazy(() => import('./views/insights/InsightsView'))
 const AgentsView = lazy(() => import('./views/agents/AgentsView'))
+const EventsView = lazy(() => import('./views/events/EventsView'))
 
-const VIEWS = { board: TaskBoard, calendar: CalendarView, spatial: SpatialView, agents: AgentsView, insights: InsightsView, settings: SettingsView }
+const VIEWS = { board: TaskBoard, calendar: CalendarView, events: EventsView, spatial: SpatialView, agents: AgentsView, insights: InsightsView, settings: SettingsView }
 
 function useAuthCheck() {
   const setAuth = useHub((s) => s.setAuth)

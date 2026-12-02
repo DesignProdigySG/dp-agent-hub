@@ -25,6 +25,8 @@ from app.routes import (
     insights,
     scene,
     schedules,
+    tracker,
+    triggers,
 )
 from app.security import hash_password, is_admin
 from app.settings_store import get_store
@@ -118,7 +120,9 @@ app.add_middleware(
 )
 for router in (api.public, api.viewer, api.admin, agents.viewer, agents.admin, auth.router,
                config.router, insights.viewer, insights.admin, scene.viewer, scene.admin,
-               approval_links.router, schedules.viewer, schedules.admin, data_health.viewer,
+               approval_links.router, schedules.viewer, schedules.admin, triggers.public,
+               triggers.viewer, triggers.admin, tracker.viewer, tracker.admin,
+               data_health.viewer,
                design.viewer, design.admin, attachments.viewer, attachments.admin):
     app.include_router(router, prefix="/api")
 

@@ -356,6 +356,98 @@ export interface Schedule extends ScheduleIn {
   upcoming: string[]
 }
 
+export interface TriggerIn {
+  agent_id: string
+  title: string
+  description: string
+  max_per_hour: number
+  enabled: boolean
+}
+
+/** A webhook other apps call to start an agent. The secret is only in create / new-secret replies. */
+export interface Trigger extends TriggerIn {
+  id: string
+  path: string
+  calls_last_hour: number
+  last_fired_at: string | null
+  last_task_id: string | null
+  last_note: string
+  secret?: string
+}
+
+// --- event tracker ---
+
+export type PlanStatus = 'locked' | 'estimate' | 'open'
+export type OpenStatus = 'open' | 'done' | 'cancelled'
+
+export interface TrackerEventIn {
+  id: string
+  name: string
+  client: string
+  event_date: string | null
+  status: 'active' | 'closed'
+  notes: string
+}
+
+export interface TrackerEvent extends TrackerEventIn {
+  created_at: string
+  updated_at: string
+  open_items?: number
+  overdue?: number
+}
+
+export interface PlanItem {
+  id: string
+  event_id: string
+  area: string
+  field: string
+  value: string
+  status: PlanStatus
+  last_source: string
+  updated_at: string
+}
+
+export interface OpenItem {
+  id: string
+  event_id: string
+  what: string
+  who_owes: string
+  due_date: string | null
+  chase_count: number
+  status: OpenStatus
+  overdue: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface TrackerChange {
+  id: string
+  at: string
+  event_id: string
+  source: string
+  summary: string
+  fields: string[]
+  decision: string
+  agent_id: string | null
+  task_id: string | null
+}
+
+export interface TrackerSnapshot {
+  event: TrackerEvent
+  plan: PlanItem[]
+  open_items: OpenItem[]
+  changes: TrackerChange[]
+}
+
+/** A person's own edit: the same shape (and checks) as the Event Producer's update. */
+export interface TrackerUpdate {
+  summary?: string
+  plan?: { area: string; field: string; value: string; status: PlanStatus; unlock?: boolean }[]
+  new_open_items?: { what: string; who_owes: string; due_date: string | null }[]
+  open_item_updates?: { id: string; status?: OpenStatus; due_date?: string | null; who_owes?: string; chased?: boolean }[]
+  decision?: string
+}
+
 export interface ScenePiece {
   piece: string
   color: string
@@ -477,6 +569,18 @@ export const api = {
   updateSchedule: (id: string, body: ScheduleIn) => request<Schedule>('PUT', `/schedules/${id}`, body),
   deleteSchedule: (id: string) => request<void>('DELETE', `/schedules/${id}`),
   runSchedule: (id: string) => request<Schedule>('POST', `/schedules/${id}/run`),
+  triggers: () => request<Trigger[]>('GET', '/triggers'),
+  createTrigger: (body: TriggerIn) => request<Trigger>('POST', '/triggers', body),
+  updateTrigger: (id: string, body: TriggerIn) => request<Trigger>('PUT', `/triggers/${id}`, body),
+  deleteTrigger: (id: string) => request<void>('DELETE', `/triggers/${id}`),
+  newTriggerSecret: (id: string) => request<Trigger>('POST', `/triggers/${id}/secret`),
+  testTrigger: (id: string, sample: unknown) => request<{ task_id: string }>('POST', `/triggers/${id}/test`, sample),
+  trackerEvents: () => request<TrackerEvent[]>('GET', '/tracker/events'),
+  trackerEvent: (id: string) => request<TrackerSnapshot>('GET', `/tracker/events/${id}`),
+  createTrackerEvent: (body: TrackerEventIn) => request<TrackerEvent>('POST', '/tracker/events', body),
+  updateTrackerEvent: (id: string, body: TrackerEventIn) => request<TrackerEvent>('PUT', `/tracker/events/${id}`, body),
+  updateTracker: (id: string, body: TrackerUpdate) => request<unknown>('POST', `/tracker/events/${id}/update`, body),
+  removePlanItem: (id: string, itemId: string) => request<void>('DELETE', `/tracker/events/${id}/plan/${itemId}`),
   /** `selected`: approve only these (tool calls by position, a workflow's picks by ID); the rest go back with the comment. */
   decide: (id: string, approved: boolean, comment: string, edits?: Record<number, Record<string, unknown>>, choice?: string, selected?: number[]) =>
     request<ApprovalOut>('POST', `/approvals/${id}/decision`, { approved, comment, edits, choice, selected }),

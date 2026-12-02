@@ -4,6 +4,7 @@ import { useHub, type View } from '../store/hub'
 const ITEMS: { id: View; label: string; icon: string }[] = [
   { id: 'board', label: 'Board', icon: 'view_kanban' },
   { id: 'calendar', label: 'Calendar', icon: 'calendar_month' },
+  { id: 'events', label: 'Events', icon: 'event_note' },
   { id: 'spatial', label: 'Spatial', icon: 'view_in_ar' },
   { id: 'agents', label: 'Agents', icon: 'smart_toy' },
   { id: 'insights', label: 'Insights', icon: 'insights' },

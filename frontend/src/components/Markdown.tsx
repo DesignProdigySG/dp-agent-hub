@@ -3,6 +3,7 @@
  * for the hub. No raw HTML: react-markdown skips it, and its default URL check drops unsafe
  * links (javascript: and the like). Links open in a new tab.
  */
+import { useState } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -35,12 +36,65 @@ const components: Components = {
   td: ({ children }) => <td className="border-t border-outline-variant px-2 py-1 align-top">{children}</td>,
 }
 
+function Md({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      {text}
+    </ReactMarkdown>
+  )
+}
+
+// "## Draft reply to Jane" (any heading level): a draft a person copies into their email
+const DRAFT = /^#{1,4}\s+draft\b.*$/gim
+
+/** Split around draft headings: [{text, draft}], where a draft runs to the next heading as big. */
+export function sections(text: string): { text: string; draft: boolean }[] {
+  const starts = [...text.matchAll(DRAFT)].map((m) => m.index ?? 0)
+  if (!starts.length) return [{ text, draft: false }]
+  const out: { text: string; draft: boolean }[] = []
+  if (starts[0] > 0) out.push({ text: text.slice(0, starts[0]), draft: false })
+  starts.forEach((start, i) => {
+    const level = text.slice(start).match(/^#+/)?.[0].length ?? 2
+    const rest = text.slice(start, starts[i + 1] ?? text.length)
+    // the draft ends at the next heading of the same or a higher level
+    const end = [...rest.matchAll(/^#{1,6}\s/gm)].find((m) => (m.index ?? 0) > 0 && m[0].trim().length <= level)?.index
+    out.push({ text: end ? rest.slice(0, end) : rest, draft: true })
+    if (end) out.push({ text: rest.slice(end), draft: false })
+  })
+  return out
+}
+
+export function draftBody(text: string) {
+  return text
+    .replace(/^#{1,6}\s.*\n?/, '')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .trim()
+}
+
+function Draft({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = () =>
+    navigator.clipboard
+      .writeText(draftBody(text))
+      .then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+      })
+      .catch(() => undefined)
+  return (
+    <div className="relative my-2 rounded-xl border border-outline-variant p-3 pr-12">
+      <button onClick={copy} title="Copy this draft" className="absolute right-2 top-2 rounded-full p-1.5 text-primary hover:bg-primary/10">
+        <Icon name={copied ? 'check' : 'content_copy'} className="!text-[18px]" />
+      </button>
+      <Md text={text} />
+    </div>
+  )
+}
+
 export function Markdown({ text, className = '' }: { text: string; className?: string }) {
   return (
     <div className={`min-w-0 break-words ${className}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {text}
-      </ReactMarkdown>
+      {sections(text).map((s, i) => (s.draft ? <Draft key={i} text={s.text} /> : <Md key={i} text={s.text} />))}
     </div>
   )
 }

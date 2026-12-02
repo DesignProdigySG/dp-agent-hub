@@ -7,6 +7,7 @@ import { pendingApprovalFor } from '../../store/reduce'
 import type { TaskOut, TaskStatus } from '../../types/contract'
 import { EditTaskDialog } from './EditTaskDialog'
 import { RecurringPanel } from './RecurringPanel'
+import { TriggersPanel } from './TriggersPanel'
 import { TaskResults } from './TaskResults'
 import { plainText } from '../../components/Markdown'
 
@@ -162,6 +163,7 @@ export function TaskBoard() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <RecurringPanel />
+      <TriggersPanel />
       <ArchivedPanel tasks={everything.filter((t) => t.archived_at)} />
     <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-2 xl:grid-cols-4">
       {COLUMNS.map((col) => {
