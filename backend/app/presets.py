@@ -19,6 +19,7 @@ The Reader-First team (DP's moments-based messaging; fetch_page and the client l
 Event agents (the event tracker on the Events page):
 
     python -m app.presets event_producer     # emails in -> one tracker update + draft replies
+    python -m app.presets vendor_researcher  # a brief -> 3-5 vendor options, back to the Producer
     python -m app.presets daily_reviewer     # each morning -> a digest (read-only)
 
 An "add-on" preset (`addon=True`) never replaces anything: it adds its skills and its task
@@ -386,6 +387,31 @@ EVENT_PRODUCER = Preset(
     tools=["read_tracker", "update_tracker", "hand_off"],
 )
 
+VENDOR_RESEARCHER = Preset(
+    agent={
+        "id": "vendor_researcher",
+        "name": "Vendor Researcher",
+        "title": "Finds and compares vendors for an event (never contacts them)",
+        "color": "#fb8500",
+        "character": "the-private-investigator",
+        "home_zone": Zone.CAMPAIGNS,
+        "model_tier": "standard",
+        "instructions": _text("vendor_researcher"),
+        "max_steps": 40,
+        "templates": [TaskTemplate(
+            title="Find vendor options",
+            description=(
+                "Event: acme-gala-2027 (replace)\n"
+                "Need: screen rental, at least 4m wide, with setup and an operator\n"
+                "For: 40 guests, hotel ballroom in Singapore, 14 Mar 2027, 6-10pm\n"
+                "Budget: under S$2,000 (or unknown)\n"
+                "Must have / rule out: <anything>"),
+        )],
+    },
+    # no tracker, no email: it researches and hands its shortlist back for approval
+    tools=["web_search", "fetch_page", "hand_off"],
+)
+
 DAILY_REVIEWER = Preset(
     agent={
         "id": "daily_reviewer",
@@ -415,6 +441,7 @@ PRESETS = {"data_doctor": DATA_DOCTOR,
            "moment_scout": MOMENT_SCOUT,
            "moment_writer": MOMENT_WRITER,
            "event_producer": EVENT_PRODUCER,
+           "vendor_researcher": VENDOR_RESEARCHER,
            "daily_reviewer": DAILY_REVIEWER}
 READER_FIRST = ("reader_researcher", "proof_librarian", "moment_scout", "moment_writer")
 

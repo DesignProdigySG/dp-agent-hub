@@ -180,14 +180,20 @@ def test_routes_hand_edits_are_logged_and_need_the_admin(client, anon):
                      json={"plan": []}).status_code == 401
 
 
-@pytest.mark.parametrize("preset", ["event_producer", "daily_reviewer"])
+@pytest.mark.parametrize("preset", ["event_producer", "vendor_researcher", "daily_reviewer"])
 def test_the_event_presets_install(client, preset):
     from app import presets
     from app.agents import registry
-    from app.agents.tools import HUB_TOOLS
+    from app.agents.tools import HUB_TOOLS, risk_of
 
     assert asyncio.run(presets.install(preset)) == (preset, "created")
     agent = registry.get(preset)
     assert set(agent.tools) <= {t.name for t in HUB_TOOLS}
     # only the Producer can write to the tracker
     assert ("update_tracker" in agent.tools) == (preset == "event_producer")
+    risk = {t.name: risk_of(t) for t in HUB_TOOLS}
+    if preset == "vendor_researcher":
+        # researches only; its one write is the hand-off back, which a person approves
+        assert [t for t in agent.tools if risk[t] != "read"] == ["hand_off"]
+    if preset == "daily_reviewer":
+        assert all(risk[t] == "read" for t in agent.tools)
