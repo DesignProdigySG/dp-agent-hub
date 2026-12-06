@@ -318,7 +318,7 @@ export function SettingsView() {
             <Card
               key={g.id}
               title={g.label}
-              icon={{ access: 'shield_person', marketo: 'hub', llm: 'psychology', activities: 'stream', datalake: 'database', notifications: 'notifications_active', email: 'mail', verification: 'verified', governor: 'speed', operations: 'tune' }[g.id] ?? 'settings'}
+              icon={{ access: 'shield_person', marketo: 'hub', llm: 'psychology', activities: 'stream', datalake: 'database', notifications: 'notifications_active', email: 'mail', invoicing: 'receipt_long', verification: 'verified', governor: 'speed', operations: 'tune' }[g.id] ?? 'settings'}
               description={g.description}
               actions={
                 TESTS[g.id] && (

@@ -59,6 +59,9 @@ GROUPS: list[tuple[str, str, str]] = [
      "Tell reviewers when an agent needs approval, with one-tap Approve / Reject links."),
     ("websearch", "Web search",
      "Lets agents search the web (Brave Search) to research companies and prospects."),
+    ("invoicing", "Invoicing app",
+     "Lets the AP/AR agent read quotes and invoices in DP's quotation and invoicing app, and "
+     "(with approval) turn a quote into a draft invoice or push a draft to Xero."),
     ("verification", "Email & phone verification",
      "Paid checks the Data Doctor runs when its ZeroBounce / Twilio skills are attached. "
      "Results are cached, so a value is never paid for twice."),
@@ -150,6 +153,11 @@ FIELDS: list[FieldSpec] = [
     FieldSpec("smtp_password", "email", "Password / app password", "secret"),
     FieldSpec("brave_api_key", "websearch", "Brave Search API key", "secret",
               "brave.com/search/api. Used by the web_search tool."),
+    FieldSpec("invoicing_api_url", "invoicing", "App address", "url",
+              "The app's web address, without a path.",
+              placeholder="https://dp-quotation-invoicing.vercel.app"),
+    FieldSpec("invoicing_api_key", "invoicing", "Agent API key", "secret",
+              "The same value as AGENT_API_KEY in the app's Vercel environment variables."),
     FieldSpec("zerobounce_api_key", "verification", "ZeroBounce API key", "secret",
               "zerobounce.net > API. About USD 0.008 per email; only emails that pass the free "
               "checks are sent."),

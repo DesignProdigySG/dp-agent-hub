@@ -124,6 +124,10 @@ class Settings(BaseSettings):
     # Web search for agents that research prospects (the web_search tool)
     brave_api_key: str = ""
 
+    # DP's quotation and invoicing app (its /api/agent endpoints), for the AP/AR agent
+    invoicing_api_url: str = ""
+    invoicing_api_key: str = ""
+
     # Paid verification used by the Data Doctor's skills (only when the skill is attached)
     zerobounce_api_key: str = ""
     twilio_account_sid: str = ""

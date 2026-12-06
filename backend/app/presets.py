@@ -21,6 +21,7 @@ Event agents (the event tracker on the Events page):
     python -m app.presets event_producer     # emails in -> one tracker update + draft replies
     python -m app.presets vendor_researcher  # a brief -> 3-5 vendor options, back to the Producer
     python -m app.presets daily_reviewer     # each morning -> a digest (read-only)
+    python -m app.presets ap_ar              # quote -> draft client invoice -> Xero draft
 
 An "add-on" preset (`addon=True`) never replaces anything: it adds its skills and its task
 template to an existing agent and leaves the rest of the agent as it is.
@@ -431,6 +432,37 @@ DAILY_REVIEWER = Preset(
     tools=["tracker_digest", "read_tracker"],  # read-only: it can't change anything
 )
 
+AP_AR = Preset(
+    agent={
+        "id": "ap_ar",
+        "name": "AP/AR",
+        "title": "Client invoices from quotes, through the invoicing app's fixed flows",
+        "color": "#2a9d8f",
+        "character": "the-auditor",
+        "home_zone": Zone.DATABASE,
+        "model_tier": "standard",
+        "instructions": _text("ap_ar"),
+        "max_steps": 25,
+        "templates": [
+            TaskTemplate(
+                title="Invoice this quote",
+                description=(
+                    "Event: acme-gala-2027 (replace, or leave out)\n"
+                    "Quote: Q-1234, or the client and what it was for\n"
+                    "What happened: e.g. the client accepted / signed the PO; invoice the deposit"),
+            ),
+            TaskTemplate(
+                title="Overdue invoices",
+                description="List the client invoices that are overdue, checked against Xero.",
+            ),
+        ],
+    },
+    # money tools only: no tracker, no email, no web. Two writes, each approved.
+    tools=["invoicing_find_client", "invoicing_list_quotes", "invoicing_get_quote",
+           "invoicing_list_invoices", "invoicing_get_invoice", "invoicing_refresh_from_xero",
+           "invoicing_invoice_from_quote", "invoicing_push_to_xero", "hand_off"],
+)
+
 PRESETS = {"data_doctor": DATA_DOCTOR,
            "data_health_scan": DATA_HEALTH_SCAN,
            "designer": DESIGNER,
@@ -442,7 +474,8 @@ PRESETS = {"data_doctor": DATA_DOCTOR,
            "moment_writer": MOMENT_WRITER,
            "event_producer": EVENT_PRODUCER,
            "vendor_researcher": VENDOR_RESEARCHER,
-           "daily_reviewer": DAILY_REVIEWER}
+           "daily_reviewer": DAILY_REVIEWER,
+           "ap_ar": AP_AR}
 READER_FIRST = ("reader_researcher", "proof_librarian", "moment_scout", "moment_writer")
 
 # What converting an existing agent to a workflow preset replaces; its identity (name,

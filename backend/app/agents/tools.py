@@ -35,6 +35,7 @@ from app import (
     client_library,
     design,
     handoff,
+    invoicing,
     knowledge,
     tracker,
     webfetch,
@@ -211,6 +212,77 @@ async def tracker_digest(today: str = "") -> dict:
     except ValueError:
         return {"error": "today must be YYYY-MM-DD"}
     return await asyncio.to_thread(tracker.digest, day)
+
+
+# --- Invoicing app (DP's quotes and invoices; the app does all the arithmetic) ---------------
+
+async def _invoicing(call, *args, **kwargs) -> dict:
+    try:
+        return await call(*args, **kwargs)
+    except invoicing.InvoicingError as e:
+        return {"error": str(e)}
+
+
+@tool
+async def invoicing_find_client(name: str = "") -> dict:
+    """Find clients in the invoicing app by name (part of the name is fine). Returns id,
+    name, default currency and payment terms (days)."""
+    return await _invoicing(invoicing.find_clients, name)
+
+
+@tool
+async def invoicing_list_quotes(client_id: str = "",
+                                status: Literal["", "Draft", "Sent", "Accepted",
+                                                "Invoiced"] = "",
+                                search: str = "") -> dict:
+    """List quotes in the invoicing app, newest first (max 50): number, title, client, date,
+    status, currency, subtotal, GST, total and any invoices already made from it. search
+    matches the quote number or title."""
+    return await _invoicing(invoicing.list_quotes, client_id, status, search)
+
+
+@tool
+async def invoicing_get_quote(quote_id: str) -> dict:
+    """One quote with its line items and totals, by its id (from invoicing_list_quotes)."""
+    return await _invoicing(invoicing.get_quote, quote_id)
+
+
+@tool
+async def invoicing_list_invoices(client_id: str = "",
+                                  status: Literal["", "Draft", "Sent", "Paid"] = "",
+                                  overdue_only: bool = False) -> dict:
+    """List client invoices, newest first (max 50): number, client, quote it came from, dates,
+    status, overdue flag, totals and Xero state. overdue_only: Sent invoices past their due
+    date (Singapore time)."""
+    return await _invoicing(invoicing.list_invoices, client_id, status, overdue_only)
+
+
+@tool
+async def invoicing_get_invoice(invoice_id: str) -> dict:
+    """One client invoice with its line items, totals and Xero state, by its id."""
+    return await _invoicing(invoicing.get_invoice, invoice_id)
+
+
+@tool
+async def invoicing_refresh_from_xero(invoice_id: str) -> dict:
+    """Copy an invoice's latest status and number from Xero into the invoicing app (only for
+    invoices already pushed to Xero). Use it before saying whether an invoice is paid."""
+    return await _invoicing(invoicing.refresh_from_xero, invoice_id)
+
+
+@tool
+async def invoicing_invoice_from_quote(quote_id: str) -> dict:
+    """Turn a quote into a DRAFT client invoice in the invoicing app, with the quote's line
+    items and terms; the due date follows the client's payment terms. A person approves it
+    first. Refused if the quote is already invoiced. Nothing is sent to the client."""
+    return await _invoicing(invoicing.invoice_from_quote, quote_id)
+
+
+@tool
+async def invoicing_push_to_xero(invoice_id: str) -> dict:
+    """Create a Draft invoice from the invoicing app in Xero, as a DRAFT (a person approves
+    it first; Xero doesn't send anything). Refused if it's already in Xero or isn't Draft."""
+    return await _invoicing(invoicing.push_to_xero, invoice_id)
 
 
 DEFAULT_LEAD_FIELDS = ["id", "email", "firstName", "lastName", "company", "title"]
@@ -396,6 +468,15 @@ HUB_TOOLS: list[BaseTool] = [
     _tag(read_tracker, "read", "Event tracker", None),
     _tag(update_tracker, "write", "Event tracker", None),
     _tag(tracker_digest, "read", "Event tracker", None),
+    _tag(invoicing_find_client, "read", "Invoicing app", None),
+    _tag(invoicing_list_quotes, "read", "Invoicing app", None),
+    _tag(invoicing_get_quote, "read", "Invoicing app", None),
+    _tag(invoicing_list_invoices, "read", "Invoicing app", None),
+    _tag(invoicing_get_invoice, "read", "Invoicing app", None),
+    # only copies Xero's own facts (status, number) back into the app
+    _tag(invoicing_refresh_from_xero, "read", "Invoicing app", None),
+    _tag(invoicing_invoice_from_quote, "write", "Invoicing app", None),
+    _tag(invoicing_push_to_xero, "write", "Invoicing app", None),
     _tag(rest_get_leads, "read", "Marketo REST", Zone.DATABASE),
     _tag(rest_update_leads, "write", "Marketo REST", Zone.DATABASE),
     _tag(rest_add_leads_to_list, "write", "Marketo REST", Zone.CAMPAIGNS),
