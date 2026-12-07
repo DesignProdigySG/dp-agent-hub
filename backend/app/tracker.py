@@ -2,8 +2,13 @@
 
 Only the Event Producer is given the write tool, and it proposes one update per email, which a
 person approves (and can edit) first. Every applied update writes its own change-log row here,
-so the log can't be skipped. A value marked "locked" (e.g. a confirmed headcount) only changes
-when the update says `unlock`, which makes such changes stand out in the approval.
+so the log can't be skipped. A value marked "locked" (e.g. a signed venue booking), and a
+confirmed headcount, only change when the update says `unlock`, which makes such changes stand
+out in the approval.
+
+Plan lines sit in standard areas (AREAS; a line can be in several). Guests and billing
+references belong to the event itself. Proof (files and links) hangs off the event or a line;
+the files are handled in app/tracker_proof.py.
 
 The daily digest is worked out here in code, not by a model, so overdue and due-today lists
 are exact.
@@ -11,17 +16,19 @@ are exact.
 
 import os
 import re
+import unicodedata
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlmodel import col, select
 
-from app.db import OpenItem, PlanItem, TrackerChange, TrackerEvent, audit, session
+from app.db import OpenItem, PlanItem, TrackerChange, TrackerEvent, TrackerProof, audit, session
 from app.events.schema import utcnow
 
 PlanStatus = Literal["locked", "estimate", "open"]
+HeadcountStatus = Literal["estimate", "confirmed"]
 OpenStatus = Literal["open", "done", "cancelled"]
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,59}$")
 RECENT_CHANGES = 20
@@ -40,6 +47,70 @@ class TrackerError(ValueError):
         super().__init__(message)
 
 
+# The plan's areas. A line can sit in several (a venue package that includes lunch is
+# Venue + Catering). Guests and billing references are not areas: they belong to the event.
+AREAS = ("Venue", "Catering", "AV", "Transport", "Activities", "Décor & branding",
+         "Gifts & merchandise", "Talent & entertainment", "Event coordination & management",
+         "On-site support", "Other")
+_ALIASES = {
+    "audio visual": "AV", "audiovisual": "AV", "av production": "AV", "production": "AV",
+    "food": "Catering", "f&b": "Catering", "food and beverage": "Catering",
+    "transportation": "Transport", "logistics": "Transport",
+    "activity": "Activities", "decor": "Décor & branding", "branding": "Décor & branding",
+    "gifts": "Gifts & merchandise", "merchandise": "Gifts & merchandise",
+    "door gifts": "Gifts & merchandise", "talent": "Talent & entertainment",
+    "entertainment": "Talent & entertainment",
+    "event coordination": "Event coordination & management",
+    "event management": "Event coordination & management",
+    "coordination": "Event coordination & management",
+    "on site": "On-site support", "onsite": "On-site support", "manpower": "On-site support",
+}
+_NOT_AREAS = ("Guests and billing references (quote, invoice and PO numbers, payment terms) "
+              "are not plan areas: set them in the update's event section.")
+
+
+def _fold(s: str) -> str:
+    """Lowercase letters and digits only, accents dropped: "Décor & Branding" → "decorbranding"."""
+    plain = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]", "", plain.lower())
+
+
+_AREA_BY_FOLD = {_fold(a): a for a in AREAS} | {_fold(k): v for k, v in _ALIASES.items()}
+
+
+def normalize_areas(areas: list[str]) -> list[str]:
+    """The standard areas named, tidied ("av" → "AV") and in the standard order."""
+    out: list[str] = []
+    bad: list[str] = []
+    for a in areas:
+        std = _AREA_BY_FOLD.get(_fold(a))
+        if std is None:
+            bad.append(_clean(a))
+        elif std not in out:
+            out.append(std)
+    if bad:
+        hint = f" {_NOT_AREAS}" if any(_fold(b) in {"guests", "finance"} for b in bad) else ""
+        raise TrackerError(f"Unknown area(s): {', '.join(bad)}. Use the standard areas: "
+                           f"{', '.join(AREAS)}.{hint}")
+    if not out:
+        raise TrackerError(f"Each plan line needs at least one area: {', '.join(AREAS)}.")
+    return sorted(out, key=AREAS.index)
+
+
+def area_key(areas: list[str]) -> str:
+    return " + ".join(areas)
+
+
+def _area_order(areas: list[str]) -> int:
+    return min((AREAS.index(a) for a in areas if a in AREAS), default=len(AREAS))
+
+
+def _url_or_empty(v: str | None) -> str | None:
+    if v is not None and v.strip() and not re.match(r"^https?://\S+$", v.strip()):
+        raise ValueError("must be a link starting with https:// (or empty)")
+    return v
+
+
 class EventIn(BaseModel):
     id: str = Field(description="Short slug, e.g. acme-gala-2027")
     name: str = Field(min_length=1, max_length=200)
@@ -49,19 +120,47 @@ class EventIn(BaseModel):
     notes: str = Field(default="", max_length=5000)
     currency: str = Field(default="SGD", pattern=r"^[A-Z]{3}$",
                           description="What the plan's costs are in, e.g. SGD")
+    headcount: int | None = Field(default=None, ge=0, le=1_000_000)
+    headcount_status: HeadcountStatus = "estimate"
+    dietary: str = Field(default="", max_length=2000)
+    guest_list_url: str = Field(default="", max_length=1000)
+    guest_notes: str = Field(default="", max_length=4000)
+    client_po: str = Field(default="", max_length=200)
+    quote_numbers: list[str] = Field(default_factory=list, max_length=50)
+    invoice_numbers: list[str] = Field(default_factory=list, max_length=50)
+    payment_terms: str = Field(default="", max_length=200)
+
+    _url = field_validator("guest_list_url")(_url_or_empty)
+
+
+class ProofLinkIn(BaseModel):
+    url: str = Field(max_length=1000, pattern=r"^https://\S+$",
+                     description="An https link, e.g. the Gmail thread or a Drive file")
+    note: str = Field(default="", max_length=300, description="What it shows, briefly")
 
 
 class PlanChange(BaseModel):
-    area: str = Field(min_length=1, max_length=60,
-                      description="Part of the event, e.g. Venue, AV, Catering, Guests")
-    field: str = Field(min_length=1, max_length=120,
-                       description="The attribute, e.g. 'headcount' or 'screen size'")
-    value: str = Field(max_length=2000, description="The new value, as stated by the source")
-    status: PlanStatus = Field(
-        default="open", description="locked = confirmed in writing; estimate = provisional; "
-                                    "open = still to decide")
+    id: str | None = Field(
+        default=None, description="An existing line's id (from read_tracker): updates that "
+                                  "line. Leave out to add a new line.")
+    areas: list[str] = Field(
+        default_factory=list, max_length=len(AREAS),
+        description="Standard areas for a new line (several if one supplier covers more than "
+                    "one, e.g. Venue + Catering): " + ", ".join(AREAS) + ". With an id, "
+                    "only to move the line.")
+    field: str = Field(default="", max_length=120,
+                       description="The attribute, e.g. 'room' or 'screen size'")
+    value: str | None = Field(
+        default=None, max_length=2000,
+        description="The new value, as stated by the source. Leave out to keep it.")
+    status: PlanStatus | None = Field(
+        default=None, description="locked = confirmed in writing; estimate = provisional; "
+                                  "open = still to decide. Leave out to keep it (new: open).")
     unlock: bool = Field(default=False,
                          description="Must be true to change a value that is currently locked")
+    proof_links: list[ProofLinkIn] = Field(
+        default_factory=list, max_length=5,
+        description="Links that back this line up, e.g. the email thread it came from")
     supplier_cost: float | None = Field(
         default=None, ge=0, le=1e11,
         description="What DP pays the supplier for this line, excl. GST, in the event's "
@@ -74,6 +173,50 @@ class PlanChange(BaseModel):
                     "the current cost.")
     clear_costs: list[Literal["supplier_cost", "client_cost"]] = Field(
         default_factory=list, description="Costs to remove from this line (rarely needed)")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_area(cls, data: Any) -> Any:
+        """The old shape, one `area`, still works (e.g. an approval made before areas)."""
+        if isinstance(data, dict) and data.get("area") and not data.get("areas"):
+            data = {**data, "areas": [data["area"]]}
+        return data
+
+
+class EventChange(BaseModel):
+    """What one update changes on the event itself: guests and billing references."""
+
+    headcount: int | None = Field(default=None, ge=0, le=1_000_000,
+                                  description="Expected guests, as a number")
+    headcount_status: HeadcountStatus | None = Field(
+        default=None, description="confirmed (in writing; then changing it needs unlock) or "
+                                  "estimate")
+    dietary: str | None = Field(default=None, max_length=2000,
+                                description="The dietary breakdown, e.g. '8 veg, 3 halal'")
+    guest_list_url: str | None = Field(default=None, max_length=1000,
+                                       description="Link to the guest list or RSVP form")
+    guest_notes: str | None = Field(default=None, max_length=4000,
+                                    description="VIPs, accessibility needs, dress code...")
+    client_po: str | None = Field(default=None, max_length=200,
+                                  description="The client's PO number")
+    payment_terms: str | None = Field(default=None, max_length=200,
+                                      description="e.g. '50% deposit, balance 30 days'")
+    add_quote_numbers: list[str] = Field(
+        default_factory=list, max_length=10,
+        description="DP quote numbers to add, e.g. Q-0045 (added, never replaced)")
+    add_invoice_numbers: list[str] = Field(
+        default_factory=list, max_length=10,
+        description="Client invoice numbers to add, e.g. INV-0123 (added, never replaced)")
+    unlock: bool = Field(default=False,
+                         description="Must be true to change a confirmed headcount")
+    proof_links: list[ProofLinkIn] = Field(
+        default_factory=list, max_length=5,
+        description="Links that back up the event-level facts, e.g. the email thread")
+
+    _url = field_validator("guest_list_url")(_url_or_empty)
+
+
+EVENT_TEXT = ("dietary", "guest_list_url", "guest_notes", "client_po", "payment_terms")
 
 
 class NewOpenItem(BaseModel):
@@ -117,6 +260,13 @@ def event_out(ev: TrackerEvent) -> dict[str, Any]:
     return ev.model_dump(mode="json")
 
 
+def proof_out(p: TrackerProof) -> dict[str, Any]:
+    return {"id": p.id, "plan_item_id": p.plan_item_id, "kind": p.kind,
+            "filename": p.filename, "mime": p.mime, "size": p.size, "url": p.url,
+            "note": p.note, "added_by": p.added_by,
+            "created_at": p.created_at.isoformat() if p.created_at else None}
+
+
 # --- events ------------------------------------------------------------------------------------
 
 
@@ -136,13 +286,43 @@ def create_event(body: EventIn) -> dict[str, Any]:
     return event_out(ev)
 
 
+LOGGED_EVENT_FIELDS = ("headcount", "headcount_status", *EVENT_TEXT, "quote_numbers",
+                       "invoice_numbers")
+
+
+def _show(v: Any) -> str:
+    if isinstance(v, list):
+        v = ", ".join(v)
+    s = "none" if v in (None, "") else str(v)
+    return s if len(s) <= 80 else s[:79] + "…"
+
+
+def _event_line(name: str, old: Any, new: Any) -> str:
+    what = f"Event / {name.replace('_', ' ')}"
+    return f"{what}: {_show(new)}" if old in (None, "", []) else \
+        f"{what}: {_show(old)} → {_show(new)}"
+
+
 def update_event(event_id: str, body: EventIn) -> dict[str, Any]:
+    """A person edits the event on the Events page. Guest and billing changes go in the
+    change log, like any other change."""
+    now = utcnow()
+    touched: list[str] = []
     with session() as db:
         ev = _event(db, event_id)
-        for k, v in body.model_dump(exclude={"id"}).items():
+        for k, v in body.model_dump(exclude={"id"}, exclude_unset=True).items():
+            if isinstance(v, str):
+                v = v.strip()
+            if k in ("quote_numbers", "invoice_numbers"):
+                v = list(dict.fromkeys(_clean(x) for x in v if x.strip()))
+            if k in LOGGED_EVENT_FIELDS and getattr(ev, k) != v:
+                touched.append(_event_line(k, getattr(ev, k), v))
             setattr(ev, k, v)
-        ev.updated_at = utcnow()
+        ev.updated_at = now
         db.add(ev)
+        if touched:
+            db.add(TrackerChange(event_id=ev.id, source="manual", summary="; ".join(touched),
+                                 fields=touched, at=now))
         db.commit()
         db.refresh(ev)
     audit("tracker_event_updated", ev.name, data={"event_id": ev.id})
@@ -171,12 +351,23 @@ def snapshot(event_id: str, today: date | None = None) -> dict[str, Any]:
         items = db.exec(select(OpenItem).where(OpenItem.event_id == ev.id)).all()
         changes = db.exec(select(TrackerChange).where(TrackerChange.event_id == ev.id)
                           .order_by(col(TrackerChange.at).desc()).limit(RECENT_CHANGES)).all()
+        proofs = db.exec(select(TrackerProof).where(TrackerProof.event_id == ev.id)
+                         .order_by(col(TrackerProof.created_at))).all()
     order = {"open": 0, "done": 1, "cancelled": 2}
+    by_line: dict[str | None, list[dict[str, Any]]] = {}
+    for pr in proofs:
+        by_line.setdefault(pr.plan_item_id, []).append(proof_out(pr))
     return {
         "event": event_out(ev),
         "totals": totals(plan, ev.currency),
-        "plan": [p.model_dump(mode="json")
-                 for p in sorted(plan, key=lambda p: (_key(p.area), _key(p.field)))],
+        "plan": [{**p.model_dump(mode="json"), "proof": by_line.get(p.id, []),
+                  "standard": all(a in AREAS for a in p.areas)}
+                 for p in sorted(plan, key=lambda p: (_area_order(p.areas), _key(p.area),
+                                                      _key(p.field)))],
+        "proof": by_line.get(None, []),
+        "locked_without_proof": sum(1 for p in plan
+                                    if p.status == "locked" and not by_line.get(p.id)),
+        "areas": list(AREAS),
         "open_items": [{**i.model_dump(mode="json"),
                         "overdue": bool(i.status == "open" and i.due_date
                                         and i.due_date < today)}
@@ -189,50 +380,88 @@ def snapshot(event_id: str, today: date | None = None) -> dict[str, Any]:
 # --- updates -------------------------------------------------------------------------------------
 
 
+def _line_key(area: str, field: str) -> tuple[str, str]:
+    return _key(area), _key(field)
+
+
 def apply(event_id: str, *, source: str, summary: str = "",
           plan: list[PlanChange] | None = None, open_new: list[NewOpenItem] | None = None,
-          open_update: list[OpenItemUpdate] | None = None, decision: str = "",
+          open_update: list[OpenItemUpdate] | None = None,
+          event: EventChange | dict | None = None, decision: str = "",
           agent_id: str | None = None, task_id: str | None = None) -> dict[str, Any]:
-    """Apply one update: plan changes and open items together, plus its change-log row.
-    Everything is checked first; on any problem nothing is written."""
+    """Apply one update: plan changes, event-level changes and open items together, plus its
+    change-log row. Everything is checked first; on any problem nothing is written."""
     try:  # tools may hand these over as dicts (e.g. after a person edits the approval)
         plan = [PlanChange.model_validate(p) for p in plan or []]
         open_new = [NewOpenItem.model_validate(p) for p in open_new or []]
         open_update = [OpenItemUpdate.model_validate(p) for p in open_update or []]
+        event = EventChange.model_validate(event) if event else None
     except ValueError as e:
         raise TrackerError(f"Invalid update: {e}") from None
-    if not (plan or open_new or open_update):
-        raise TrackerError("Nothing to change: give plan changes or open items.")
+    if not (plan or open_new or open_update or event):
+        raise TrackerError("Nothing to change: give plan changes, event changes or open items.")
     now = utcnow()
+    who = agent_id or "person"
     touched: list[str] = []
+    writes: list[Any] = []
     with session() as db:
         ev = _event(db, event_id)
-        existing = {(_key(p.area), _key(p.field)): p
-                    for p in db.exec(select(PlanItem).where(PlanItem.event_id == ev.id)).all()}
-        seen: set[tuple[str, str]] = set()
-        writes: list[PlanItem] = []
+        lines = db.exec(select(PlanItem).where(PlanItem.event_id == ev.id)).all()
+        by_id = {p.id: p for p in lines}
+        by_key = {_line_key(p.area, p.field): p for p in lines}
+        seen: set[str] = set()
         for ch in plan:
-            k = (_key(ch.area), _key(ch.field))
-            if not all(k):
-                raise TrackerError("Each plan change needs an area and a field.")
-            if k in seen:
-                raise TrackerError(f"{ch.area} / {ch.field} appears twice in one update.")
-            seen.add(k)
-            item = existing.get(k)
-            if item is None:
-                item = PlanItem(event_id=ev.id, area=_clean(ch.area), field=_clean(ch.field))
-            elif (item.status == "locked" and not ch.unlock
-                  and (item.value != ch.value.strip() or ch.status != "locked")):
-                raise TrackerError(
-                    f"{item.area} / {item.field} is locked at {item.value!r}. Changing it "
-                    "needs unlock: true, and say why in the summary.")
+            if ch.id:
+                item = by_id.get(ch.id.strip())
+                if item is None:
+                    raise TrackerError(f"No plan line {ch.id!r} on {ev.id}. read_tracker "
+                                       "lists the lines with their ids.")
+                is_new = False
+            else:
+                if not ch.areas or not _clean(ch.field):
+                    raise TrackerError("A new plan line needs areas and a field (or give an "
+                                       "existing line's id to update it).")
+                areas = normalize_areas(ch.areas)
+                item = by_key.get(_line_key(area_key(areas), ch.field))
+                is_new = item is None
+                if is_new:
+                    item = PlanItem(event_id=ev.id, areas=areas, area=area_key(areas),
+                                    field=_clean(ch.field))
+                    by_key[_line_key(item.area, item.field)] = item
             label = f"{item.area} / {item.field}"
-            old = item.value if k in existing else None
-            item.value, item.status = ch.value.strip(), ch.status
-            item.last_source, item.updated_at = _clean(source)[:200], now
-            writes.append(item)
-            touched.append(label if old is None or old == item.value
-                           else f"{label}: {old} → {item.value}")
+            if item.id in seen:
+                raise TrackerError(f"{label} appears twice in one update.")
+            seen.add(item.id)
+            before_len = len(touched)
+
+            if not is_new and (ch.areas or _clean(ch.field)):  # moving or renaming a line
+                areas = normalize_areas(ch.areas) if ch.areas else list(item.areas)
+                fld = _clean(ch.field) or item.field
+                k = _line_key(area_key(areas), fld)
+                if k != _line_key(item.area, item.field):
+                    other = by_key.get(k)
+                    if other is not None and other.id != item.id:
+                        raise TrackerError(f"There is already a line {other.area} / "
+                                           f"{other.field}; update that one by its id.")
+                    by_key.pop(_line_key(item.area, item.field), None)
+                    item.areas, item.area, item.field = areas, area_key(areas), fld
+                    by_key[k] = item
+                    new_label = f"{item.area} / {item.field}"
+                    touched.append(f"{label} → {new_label}")
+                    label = new_label
+
+            value = ch.value.strip() if ch.value is not None else item.value
+            status = ch.status or ("open" if is_new else item.status)
+            if (not is_new and item.status == "locked" and not ch.unlock
+                    and (value != item.value or status != "locked")):
+                raise TrackerError(
+                    f"{label} is locked at {item.value!r}. Changing it needs unlock: true, "
+                    "and say why in the summary.")
+            if not is_new and value != item.value:
+                touched.append(f"{label}: {item.value} → {value}")
+            if not is_new and status != item.status:
+                touched.append(f"{label}: {item.status} → {status}")
+            item.value, item.status = value, status
             for name in COSTS:  # a cost changes only when given, or cleared by name
                 if name in ch.clear_costs:
                     new = None
@@ -246,6 +475,48 @@ def apply(event_id: str, *, source: str, summary: str = "",
                     what = name.replace("_", " ")
                     touched.append(f"{label}: {what} {_money(new)}" if before is None else
                                    f"{label}: {what} {_money(before)} → {_money(new)}")
+            for link in ch.proof_links:
+                writes.append(TrackerProof(event_id=ev.id, plan_item_id=item.id, kind="link",
+                                           url=link.url, note=_clean(link.note),
+                                           added_by=who, created_at=now))
+                touched.append(f"{label}: proof link added")
+            if is_new:
+                touched.insert(before_len, label)
+            elif len(touched) == before_len:
+                touched.append(label)  # restated as it was: still worth a line in the log
+            item.last_source, item.updated_at = _clean(source)[:200], now
+            writes.append(item)
+
+        if event:
+            e = event
+            if (ev.headcount_status == "confirmed" and not e.unlock
+                    and ((e.headcount is not None and e.headcount != ev.headcount)
+                         or e.headcount_status == "estimate")):
+                raise TrackerError(
+                    f"The headcount is confirmed at {ev.headcount}. Changing it needs "
+                    "unlock: true in the event section, and say why in the summary.")
+            for name in ("headcount", "headcount_status", *EVENT_TEXT):
+                new = getattr(e, name)
+                if new is None:
+                    continue
+                new = new.strip() if isinstance(new, str) else new
+                if new != getattr(ev, name):
+                    touched.append(_event_line(name, getattr(ev, name), new))
+                    setattr(ev, name, new)
+            for name, adds in (("quote_numbers", e.add_quote_numbers),
+                               ("invoice_numbers", e.add_invoice_numbers)):
+                have = list(getattr(ev, name) or [])
+                known = {n.lower() for n in have}
+                fresh = [n for n in dict.fromkeys(_clean(x) for x in adds)
+                         if n and n.lower() not in known]
+                if fresh:
+                    setattr(ev, name, have + fresh)  # a new list, so the change is saved
+                    touched.append(f"Event / {name.replace('_', ' ')}: + {', '.join(fresh)}")
+            for link in e.proof_links:
+                writes.append(TrackerProof(event_id=ev.id, kind="link", url=link.url,
+                                           note=_clean(link.note), added_by=who,
+                                           created_at=now))
+                touched.append("Event: proof link added")
 
         mine = {i.id: i for i in db.exec(select(OpenItem).where(OpenItem.event_id == ev.id))}
         for up in open_update:
@@ -315,6 +586,11 @@ def remove_plan_item(event_id: str, item_id: str) -> None:
         if item is None or item.event_id != ev.id:
             raise TrackerError("No such plan item.", 404)
         label = f"{item.area} / {item.field}"
+        # its proof is still evidence: it moves to the event, saying where it came from
+        for pr in db.exec(select(TrackerProof).where(TrackerProof.plan_item_id == item.id)):
+            pr.plan_item_id = None
+            pr.note = f"(was on {label}) {pr.note}".strip()[:300]
+            db.add(pr)
         db.delete(item)
         db.add(TrackerChange(event_id=ev.id, source="manual", summary=f"Removed {label}",
                              fields=[label]))

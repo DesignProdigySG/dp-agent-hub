@@ -422,6 +422,17 @@ class TrackerEvent(SQLModel, table=True):
     status: str = "active"  # active | closed
     notes: str = Field(default="", sa_type=Text)
     currency: str = "SGD"  # what the plan's supplier and client costs are in
+    # guests: about the whole event, not a plan line
+    headcount: int | None = None
+    headcount_status: str = "estimate"  # estimate | confirmed (confirmed works like a lock)
+    dietary: str = Field(default="", sa_type=Text)
+    guest_list_url: str = ""
+    guest_notes: str = Field(default="", sa_type=Text)
+    # billing references (the amounts live in the invoicing app)
+    client_po: str = ""
+    quote_numbers: list[str] = json_list_col()
+    invoice_numbers: list[str] = json_list_col()
+    payment_terms: str = ""
     created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
     updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
 
@@ -430,14 +441,16 @@ MONEY = Numeric(14, 2, asdecimal=False)
 
 
 class PlanItem(SQLModel, table=True):
-    """One attribute of an event's plan, e.g. area "AV", field "screen size"."""
+    """One attribute of an event's plan, e.g. areas ["AV"], field "screen size". A line can sit
+    in several standard areas (a venue package that includes lunch: Venue + Catering)."""
 
     __tablename__ = "plan_item"
     __table_args__ = (UniqueConstraint("event_id", "area", "field", name="uq_plan_item"),)
 
     id: str = Field(default_factory=lambda: new_id("pln"), primary_key=True)
     event_id: str = Field(index=True)
-    area: str
+    areas: list[str] = json_list_col()
+    area: str  # the areas joined, e.g. "Venue + Catering": the line's key with its field
     field: str
     value: str = Field(default="", sa_type=Text)
     status: str = "open"  # locked | estimate | open
@@ -463,6 +476,25 @@ class OpenItem(SQLModel, table=True):
     status: str = "open"  # open | done | cancelled
     created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
     updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+
+
+class TrackerProof(SQLModel, table=True):
+    """Evidence for an event or one plan line: an uploaded file (screenshot, signed quote,
+    receipt photo) kept under data_dir/proof, or a link (an email thread, a Drive file)."""
+
+    __tablename__ = "tracker_proof"
+
+    id: str = Field(default_factory=lambda: new_id("prf"), primary_key=True)
+    event_id: str = Field(index=True)
+    plan_item_id: str | None = Field(default=None, index=True)  # None = the whole event
+    kind: str = "file"  # file | link
+    filename: str = ""
+    mime: str = ""
+    size: int = 0
+    url: str = ""
+    note: str = ""
+    added_by: str = ""  # "person", or the agent's id
+    created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
 
 
 class TrackerChange(SQLModel, table=True):

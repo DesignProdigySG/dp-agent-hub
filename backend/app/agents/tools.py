@@ -167,10 +167,12 @@ async def save_client_doc(client: str, kind: str, subject: str, content: str,
 @tool
 async def read_tracker(event_id: str = "") -> dict:
     """Read the event tracker. With no event_id, lists the events (id, name, client, date,
-    open and overdue counts). With an event_id, returns its plan (area, field, value, status:
-    locked / estimate / open), its open items (with ids, who owes them, due dates, chase
-    counts) and its recent change log. Read it before working on an event: it is the record
-    of what has been agreed."""
+    open and overdue counts). With an event_id, returns the event (with its guests:
+    headcount and whether it is confirmed, dietary, guest list, notes; and its billing
+    references: PO, quote and invoice numbers, payment terms), its plan lines (id, areas,
+    field, value, status: locked / estimate / open, costs, proof), its open items (with ids,
+    who owes them, due dates, chase counts), the plan's totals and its recent change log.
+    Read it before working on an event: it is the record of what has been agreed."""
     try:
         if not event_id.strip():
             return {"events": await asyncio.to_thread(tracker.list_events)}
@@ -182,22 +184,28 @@ async def read_tracker(event_id: str = "") -> dict:
 @tool
 async def update_tracker(event_id: str, source: str, summary: str, runtime: ToolRuntime,
                          plan: list[tracker.PlanChange] | None = None,
+                         event: tracker.EventChange | None = None,
                          new_open_items: list[tracker.NewOpenItem] | None = None,
                          open_item_updates: list[tracker.OpenItemUpdate] | None = None,
                          decision: str = "") -> dict:
     """Propose ONE update to an event's tracker, covering everything one email or message
     changes. A person approves it (and may edit it) first. source: where it came from, e.g.
     "Email from venue (Jane), 2 Dec". summary: one or two sentences on what changed and why.
-    plan: values to set (area, field, value, status); a locked value needs unlock: true.
-    A plan line can also carry supplier_cost (what DP pays) and client_cost (what DP
-    charges), excl. GST in the event's currency, exactly as stated in a quote or invoice.
-    new_open_items: things now owed by someone (what, who_owes, due_date). open_item_updates:
-    by id, mark done / cancelled, move the due date or record a chase. decision: what was
-    decided, if anything. The change log entry is written automatically."""
+    plan: lines to change. Update an existing line by its id (from read_tracker); add a new
+    line with areas (standard areas only, several if one supplier covers more than one) and
+    a field. Set value and status; a locked value needs unlock: true. A line can carry
+    supplier_cost (what DP pays) and client_cost (what DP charges), excl. GST in the event's
+    currency, exactly as stated in a quote or invoice, and proof_links (e.g. the email
+    thread). event: guests (headcount, headcount_status, dietary, guest_list_url,
+    guest_notes) and billing references (client_po, add_quote_numbers, add_invoice_numbers,
+    payment_terms); a confirmed headcount needs unlock: true to change. new_open_items:
+    things now owed by someone (what, who_owes, due_date). open_item_updates: by id, mark
+    done / cancelled, move the due date or record a chase. decision: what was decided, if
+    anything. The change log entry is written automatically."""
     state = runtime.state
     try:
         return await asyncio.to_thread(
-            tracker.apply, event_id, source=source, summary=summary, plan=plan,
+            tracker.apply, event_id, source=source, summary=summary, plan=plan, event=event,
             open_new=new_open_items, open_update=open_item_updates, decision=decision,
             agent_id=state.get("agent_id"), task_id=state.get("task_id"))
     except tracker.TrackerError as e:

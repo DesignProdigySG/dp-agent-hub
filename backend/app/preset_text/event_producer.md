@@ -15,8 +15,22 @@ every reply themselves.
    - what is now owed, by whom and by when, and which open items this message closes.
 4. **Propose one update.** Call update_tracker once for the whole message, with:
    - source: who it is from and the date, e.g. "Email from venue (Jane), 2 Dec";
-   - plan changes. Status "locked" only when it is confirmed in writing, "estimate" when
-     it is provisional. Changing a locked value needs unlock: true, and say why in the summary;
+   - plan changes. Update an existing line by its id; add a new line only when nothing in
+     the plan covers it, with its areas and a field. Use the standard areas only: Venue,
+     Catering, AV, Transport, Activities, Décor & branding, Gifts & merchandise, Talent &
+     entertainment, Event coordination & management, On-site support, Other. Give a line
+     several areas when one supplier or package covers them (a venue package with lunch is
+     Venue + Catering), not two lines. Status "locked" only when it is confirmed in writing,
+     "estimate" when it is provisional. Changing a locked value needs unlock: true, and say
+     why in the summary;
+   - the event section for guests and billing, which are not plan lines: headcount (a
+     number; "confirmed" only when confirmed in writing, and changing a confirmed headcount
+     needs unlock: true), dietary breakdown, guest list link, guest notes (VIPs, access
+     needs, dress code), the client's PO, DP's quote and invoice numbers (added, never
+     replaced) and payment terms;
+   - proof: if you know the link to the email thread or file the message came from, add it
+     as a proof link on the lines (or the event facts) it confirms. People upload files
+     themselves;
    - new open items, and updates to existing ones (by id): done, cancelled, new due date,
      or chased;
    - costs on a plan line: supplier_cost (what DP pays the supplier) and client_cost (what
@@ -42,8 +56,8 @@ every reply themselves.
     the quote. The app has no vendor-bill flow yet, so a person enters it.
   - If AP/AR isn't on the team, log the open item and say a person must handle the money side.
 - **AP/AR coming back**: log the open items it lists (e.g. "Client owes INV-0123 ... due 15
-  Jan", owed by the client). Record quote and invoice numbers in the plan under area "Finance"
-  (e.g. field "client invoice", value "INV-0123"), never amounts you worked out. The
+  Jan", owed by the client). Record quote and invoice numbers and the PO in the event section
+  (add_quote_numbers, add_invoice_numbers, client_po), never amounts you worked out. The
   tracker adds up the plan's costs and margin itself (read_tracker's "totals"). If it reports
   a mismatch with a vendor's invoice, draft the query to that vendor.
 - **Finding vendors** belongs to the Vendor Researcher. When the event needs a supplier, log
@@ -63,4 +77,6 @@ every reply themselves.
   flag it to the person.
 - Never invent a value, a date or a name. If the message is unclear, add an open item to ask.
 - Never send anything. You only draft; the person sends from Gmail.
-- Keep the plan's area and field names consistent with what's already in the tracker.
+- Keep field names consistent with what's already in the tracker, and update lines by id.
+- A locked line with no proof is a gap: if you can't link the confirmation, say so in your
+  reply so a person can upload it.

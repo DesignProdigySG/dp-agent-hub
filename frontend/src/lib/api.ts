@@ -61,6 +61,27 @@ export async function uploadAttachment(file: File): Promise<Attachment> {
   return res.json()
 }
 
+export const PROOF_TYPES = '.png,.jpg,.jpeg,.webp,.heic,.pdf,.docx,.xlsx,.eml,.txt'
+
+/** Upload proof (a screenshot, signed PDF, receipt photo...) for an event or one plan line. */
+export async function uploadProof(eventId: string, file: File, planItemId = '', note = ''): Promise<TrackerProof> {
+  const body = new FormData()
+  body.append('file', file)
+  body.append('plan_item_id', planItemId)
+  body.append('note', note)
+  const res = await fetch(`/api/tracker/events/${eventId}/proof/file`, { method: 'POST', credentials: 'same-origin', body })
+  if (!res.ok) {
+    let detail = res.statusText
+    try {
+      detail = (await res.json()).detail ?? detail
+    } catch {
+      /* keep statusText */
+    }
+    throw new ApiError(res.status, typeof detail === 'string' ? detail : 'Upload failed', detail)
+  }
+  return res.json()
+}
+
 export interface Me {
   authenticated: boolean
   setup_required: boolean
@@ -389,6 +410,29 @@ export interface TrackerEventIn {
   notes: string
   /** What the plan's supplier and client costs are in. */
   currency: string
+  headcount: number | null
+  /** confirmed works like a lock: the agent needs unlock to change it. */
+  headcount_status: 'estimate' | 'confirmed'
+  dietary: string
+  guest_list_url: string
+  guest_notes: string
+  client_po: string
+  quote_numbers: string[]
+  invoice_numbers: string[]
+  payment_terms: string
+}
+
+export interface TrackerProof {
+  id: string
+  plan_item_id: string | null
+  kind: 'file' | 'link'
+  filename: string
+  mime: string
+  size: number
+  url: string
+  note: string
+  added_by: string
+  created_at: string
 }
 
 export interface TrackerEvent extends TrackerEventIn {
@@ -401,10 +445,16 @@ export interface TrackerEvent extends TrackerEventIn {
 export interface PlanItem {
   id: string
   event_id: string
+  /** Standard areas, in the standard order; a line can sit in several. */
+  areas: string[]
+  /** The areas joined, e.g. "Venue + Catering". */
   area: string
   field: string
   value: string
   status: PlanStatus
+  proof: TrackerProof[]
+  /** False for a line still carrying an old, non-standard area name. */
+  standard: boolean
   /** What DP pays the supplier, excl. GST, in the event's currency. */
   supplier_cost: number | null
   /** What DP charges the client, excl. GST, in the event's currency. */
@@ -454,6 +504,11 @@ export interface TrackerSnapshot {
   event: TrackerEvent
   totals: PlanTotals
   plan: PlanItem[]
+  /** Proof for the whole event (not one line). */
+  proof: TrackerProof[]
+  locked_without_proof: number
+  /** The standard areas, in order. */
+  areas: string[]
   open_items: OpenItem[]
   changes: TrackerChange[]
 }
@@ -462,10 +517,12 @@ export interface TrackerSnapshot {
 export interface TrackerUpdate {
   summary?: string
   plan?: {
-    area: string
-    field: string
-    value: string
-    status: PlanStatus
+    /** An existing line's id; leave out to add a line (then areas and field are needed). */
+    id?: string
+    areas?: string[]
+    field?: string
+    value?: string
+    status?: PlanStatus
     unlock?: boolean
     supplier_cost?: number | null
     client_cost?: number | null
@@ -609,6 +666,9 @@ export const api = {
   updateTrackerEvent: (id: string, body: TrackerEventIn) => request<TrackerEvent>('PUT', `/tracker/events/${id}`, body),
   updateTracker: (id: string, body: TrackerUpdate) => request<unknown>('POST', `/tracker/events/${id}/update`, body),
   removePlanItem: (id: string, itemId: string) => request<void>('DELETE', `/tracker/events/${id}/plan/${itemId}`),
+  addProofLink: (id: string, body: { url: string; note: string; plan_item_id: string }) =>
+    request<TrackerProof>('POST', `/tracker/events/${id}/proof/link`, body),
+  removeProof: (proofId: string) => request<void>('DELETE', `/tracker/proof/${proofId}`),
   /** `selected`: approve only these (tool calls by position, a workflow's picks by ID); the rest go back with the comment. */
   decide: (id: string, approved: boolean, comment: string, edits?: Record<number, Record<string, unknown>>, choice?: string, selected?: number[]) =>
     request<ApprovalOut>('POST', `/approvals/${id}/decision`, { approved, comment, edits, choice, selected }),

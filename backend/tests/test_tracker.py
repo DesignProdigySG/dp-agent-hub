@@ -24,7 +24,7 @@ def test_one_update_writes_plan_open_items_and_exactly_one_log_row(db):
         "acme-gala-2027", source="Email from venue (Jane), 2 Dec",
         summary="Venue confirmed the ballroom for 120.",
         plan=[{"area": "Venue", "field": "room", "value": "Ballroom", "status": "locked"},
-              {"area": "Guests", "field": "headcount", "value": "120", "status": "locked"}],
+              {"area": "Catering", "field": "menu", "value": "Buffet", "status": "locked"}],
         open_new=[{"what": "Venue owes the floor plan", "who_owes": "Jane",
                    "due_date": "2026-12-09"}],
         agent_id="event_producer", task_id="tsk_1")
@@ -32,7 +32,7 @@ def test_one_update_writes_plan_open_items_and_exactly_one_log_row(db):
 
     snap = tracker.snapshot("acme-gala-2027")
     assert {(p["area"], p["field"], p["value"]) for p in snap["plan"]} == {
-        ("Venue", "room", "Ballroom"), ("Guests", "headcount", "120")}
+        ("Venue", "room", "Ballroom"), ("Catering", "menu", "Buffet")}
     assert snap["open_items"][0]["who_owes"] == "Jane"
     [change] = snap["changes"]
     assert change["source"].startswith("Email from venue") and change["task_id"] == "tsk_1"
@@ -55,14 +55,15 @@ def test_a_locked_value_only_changes_with_unlock(db):
 
     tracker.create_event(tracker.EventIn(id="gala", name="Gala"))
     tracker.apply("gala", source="contract", plan=[
-        {"area": "Guests", "field": "headcount", "value": "120", "status": "locked"}])
+        {"area": "Venue", "field": "room", "value": "Ballroom", "status": "locked"}])
     with pytest.raises(tracker.TrackerError, match="locked"):
         tracker.apply("gala", source="email", plan=[
-            {"area": "Guests", "field": "headcount", "value": "140", "status": "estimate"}])
-    out = tracker.apply("gala", source="email", summary="Client added 20 guests.", plan=[
-        {"area": "Guests", "field": "headcount", "value": "140", "status": "estimate",
+            {"area": "Venue", "field": "room", "value": "Terrace", "status": "estimate"}])
+    out = tracker.apply("gala", source="email", summary="Ballroom flooded.", plan=[
+        {"area": "Venue", "field": "room", "value": "Terrace", "status": "estimate",
          "unlock": True}])
-    assert out["applied"] == ["Guests / headcount: 120 → 140"]
+    assert out["applied"] == ["Venue / room: Ballroom → Terrace",
+                              "Venue / room: locked → estimate"]
 
 
 def test_costs_are_kept_unless_given_and_added_up_in_code(db):
@@ -240,3 +241,114 @@ def test_the_event_presets_install(client, preset):
         assert [t for t in agent.tools if risk[t] != "read"] == ["hand_off"]
     if preset == "daily_reviewer":
         assert all(risk[t] == "read" for t in agent.tools)
+
+
+def test_lines_sit_in_standard_areas_and_update_by_id(db):
+    from app import tracker
+
+    tracker.create_event(tracker.EventIn(id="gala", name="Gala"))
+    tracker.apply("gala", source="Venue quote", plan=[
+        {"areas": ["catering", "VENUE"], "field": "package", "value": "Day package with lunch",
+         "status": "estimate"},
+        {"areas": ["av"], "field": "screen", "value": "4m"}])
+    snap = tracker.snapshot("gala")
+    pkg = next(p for p in snap["plan"] if p["field"] == "package")
+    # tidied and in the standard order, whatever order they were given in
+    assert pkg["areas"] == ["Venue", "Catering"] and pkg["area"] == "Venue + Catering"
+    assert snap["plan"][0]["field"] == "package"  # Venue sorts before AV
+    assert snap["areas"][0] == "Venue" and pkg["standard"]
+
+    # by id: only what's given changes, and it can move to other areas
+    out = tracker.apply("gala", source="email", plan=[
+        {"id": pkg["id"], "value": "Day package, lunch and coffee breaks"},
+        {"id": next(p["id"] for p in snap["plan"] if p["field"] == "screen"),
+         "areas": ["AV", "Décor & branding"]}])
+    assert "Venue + Catering / package: Day package with lunch → Day package, lunch and " \
+           "coffee breaks" in out["applied"]
+    assert "AV / screen → AV + Décor & branding / screen" in out["applied"]
+    by = {p["field"]: p for p in tracker.snapshot("gala")["plan"]}
+    assert by["package"]["status"] == "estimate"  # kept
+    assert by["screen"]["areas"] == ["AV", "Décor & branding"]
+
+    with pytest.raises(tracker.TrackerError, match="Use the standard areas") as e:
+        tracker.apply("gala", source="x", plan=[{"areas": ["Guests"], "field": "headcount",
+                                                  "value": "120"}])
+    assert "event section" in str(e.value)
+    with pytest.raises(tracker.TrackerError, match="No plan line"):
+        tracker.apply("gala", source="x", plan=[{"id": "pln_nope", "value": "x"}])
+    with pytest.raises(tracker.TrackerError, match="needs areas and a field"):
+        tracker.apply("gala", source="x", plan=[{"field": "menu", "value": "x"}])
+
+
+def test_guests_and_billing_live_on_the_event(db):
+    from app import tracker
+
+    tracker.create_event(tracker.EventIn(id="gala", name="Gala"))
+    out = tracker.apply("gala", source="Email from client", event={
+        "headcount": 120, "headcount_status": "confirmed", "dietary": "8 veg, 3 halal",
+        "add_quote_numbers": ["Q-0045"], "client_po": "PO-77",
+        "proof_links": [{"url": "https://mail.google.com/mail/u/0/#inbox/abc",
+                         "note": "Client's confirmation"}]})
+    assert "Event / headcount: 120" in out["applied"]
+    assert "Event / quote numbers: + Q-0045" in out["applied"]
+    snap = tracker.snapshot("gala")
+    ev = snap["event"]
+    assert (ev["headcount"], ev["headcount_status"], ev["client_po"]) == (120, "confirmed",
+                                                                         "PO-77")
+    assert snap["proof"][0]["kind"] == "link" and snap["proof"][0]["note"]
+
+    # a confirmed headcount needs unlock; numbers are added, never replaced
+    with pytest.raises(tracker.TrackerError, match="confirmed"):
+        tracker.apply("gala", source="x", event={"headcount": 150})
+    out = tracker.apply("gala", source="email", event={
+        "headcount": 150, "unlock": True, "add_quote_numbers": ["q-0045", "Q-0051"],
+        "add_invoice_numbers": ["INV-0123"]})
+    assert "Event / headcount: 120 → 150" in out["applied"]
+    ev = tracker.snapshot("gala")["event"]
+    assert ev["quote_numbers"] == ["Q-0045", "Q-0051"] and ev["invoice_numbers"] == ["INV-0123"]
+
+    with pytest.raises(tracker.TrackerError):
+        tracker.apply("gala", source="x", event={"guest_list_url": "javascript:alert(1)"})
+
+    # a person's edit on the Events page is logged too
+    tracker.update_event("gala", tracker.EventIn(id="gala", name="Gala", headcount=160,
+                                                 headcount_status="confirmed"))
+    assert tracker.snapshot("gala")["changes"][0]["fields"] == ["Event / headcount: 150 → 160"]
+
+
+def test_old_guests_and_finance_lines_move_onto_the_event(db):
+    import importlib.util
+    from pathlib import Path
+
+    from sqlalchemy import text
+
+    from app import tracker
+    from app.db import get_engine
+
+    path = Path(__file__).resolve().parents[1] / "migrations/versions/0020_areas_guests_proof.py"
+    spec = importlib.util.spec_from_file_location("m0020", path)
+    mig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mig)
+
+    tracker.create_event(tracker.EventIn(id="gala", name="Gala"))
+    rows = [("Guests", "headcount", "120 pax", "locked"), ("Guests", "Dietary", "8 veg", "open"),
+            ("Guests", "VIPs", "CEO + 2", "open"), ("Finance", "client quote", "Q-0045", "open"),
+            ("Finance", "PO number", "PO-9", "open"), ("Finance", "deposit", "50%", "open"),
+            ("av", "screen", "4m", "open")]
+    with get_engine().begin() as conn:
+        for i, (a, f, v, s) in enumerate(rows):
+            conn.execute(text(
+                "insert into plan_item (id, event_id, areas, area, field, value, status, "
+                "last_source, updated_at) values (:id, 'gala', '[]', :a, :f, :v, :s, '', "
+                "CURRENT_TIMESTAMP)"), dict(id=f"pln_{i}", a=a, f=f, v=v, s=s))
+        report = mig.move_legacy(conn)
+    assert report and report[0].startswith("gala: Moved onto the event")
+
+    snap = tracker.snapshot("gala")
+    ev = snap["event"]
+    assert (ev["headcount"], ev["headcount_status"]) == (120, "confirmed")
+    assert ev["dietary"] == "8 veg" and ev["guest_notes"] == "VIPs: CEO + 2"
+    assert ev["quote_numbers"] == ["Q-0045"] and ev["client_po"] == "PO-9"
+    assert {(p["area"], p["field"]) for p in snap["plan"]} == {("Other", "deposit"),
+                                                               ("AV", "screen")}
+    assert snap["changes"][0]["source"] == "upgrade"

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { Dialog, fieldClass } from '../../components/Dialog'
 import { Button, Icon, formatWhen } from '../../components/ui'
@@ -7,13 +7,14 @@ import {
   type OpenItem,
   type PlanItem,
   type PlanStatus,
-  type PlanTotals,
   type TrackerEvent,
   type TrackerEventIn,
+  type TrackerSnapshot,
   type TrackerUpdate,
 } from '../../lib/api'
 import { useHub } from '../../store/hub'
 import { useTracker } from '../../store/tracker'
+import { ProofPanel } from './ProofPanel'
 
 const label = 'mb-1.5 block text-xs font-medium text-on-surface-variant'
 const th = 'px-3 py-2 text-left text-xs font-medium text-on-surface-variant'
@@ -49,6 +50,22 @@ async function edit(eventId: string, body: TrackerUpdate) {
   await useTracker.getState().select(eventId)
 }
 
+/** "Q-1, Q-2" ⇄ ['Q-1', 'Q-2'] */
+const splitList = (s: string) =>
+  s
+    .split(/[,;\n]/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <fieldset className="space-y-3 rounded-2xl border border-outline-variant px-3 pb-3 pt-1">
+      <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-on-surface-variant">{title}</legend>
+      {children}
+    </fieldset>
+  )
+}
+
 function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) {
   const [form, setForm] = useState<TrackerEventIn>({
     id: ev?.id ?? '',
@@ -58,13 +75,25 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
     status: ev?.status ?? 'active',
     notes: ev?.notes ?? '',
     currency: ev?.currency ?? 'SGD',
+    headcount: ev?.headcount ?? null,
+    headcount_status: ev?.headcount_status ?? 'estimate',
+    dietary: ev?.dietary ?? '',
+    guest_list_url: ev?.guest_list_url ?? '',
+    guest_notes: ev?.guest_notes ?? '',
+    client_po: ev?.client_po ?? '',
+    quote_numbers: ev?.quote_numbers ?? [],
+    invoice_numbers: ev?.invoice_numbers ?? [],
+    payment_terms: ev?.payment_terms ?? '',
   })
+  const [numbers, setNumbers] = useState({ quotes: (ev?.quote_numbers ?? []).join(', '), invoices: (ev?.invoice_numbers ?? []).join(', ') })
   const [error, setError] = useState('')
   const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
+  const badUrl = !!form.guest_list_url.trim() && !/^https?:\/\/\S+$/.test(form.guest_list_url.trim())
   const save = async () => {
     setError('')
+    const body = { ...form, quote_numbers: splitList(numbers.quotes), invoice_numbers: splitList(numbers.invoices) }
     try {
-      const saved = ev ? await api.updateTrackerEvent(ev.id, form) : await api.createTrackerEvent(form)
+      const saved = ev ? await api.updateTrackerEvent(ev.id, body) : await api.createTrackerEvent(body)
       await useTracker.getState().load()
       await useTracker.getState().select(saved.id)
       onClose()
@@ -114,6 +143,69 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
           <label className={label}>Notes</label>
           <textarea rows={3} className={fieldClass} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
         </div>
+        <Section title="Guests">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="w-32">
+              <label className={label}>Headcount</label>
+              <input
+                className={`${fieldClass} tabular-nums`}
+                inputMode="numeric"
+                value={form.headcount ?? ''}
+                placeholder="pax"
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 7)
+                  setForm({ ...form, headcount: digits ? Number(digits) : null })
+                }}
+              />
+            </div>
+            <div className="flex-1">
+              <select
+                className={fieldClass}
+                value={form.headcount_status}
+                onChange={(e) => setForm({ ...form, headcount_status: e.target.value as TrackerEventIn['headcount_status'] })}
+              >
+                <option value="estimate">Estimate</option>
+                <option value="confirmed">Confirmed in writing (the agent needs unlock to change it)</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className={label}>Dietary breakdown</label>
+            <input className={fieldClass} value={form.dietary} placeholder="e.g. 8 veg, 3 halal, 1 nut allergy" onChange={(e) => setForm({ ...form, dietary: e.target.value })} />
+          </div>
+          <div>
+            <label className={label}>Guest list / RSVP link</label>
+            <input className={fieldClass} value={form.guest_list_url} placeholder="https://…" onChange={(e) => setForm({ ...form, guest_list_url: e.target.value })} />
+            {badUrl && <p className="mt-1 text-xs text-error">Use a link starting with https://</p>}
+          </div>
+          <div>
+            <label className={label}>Guest notes</label>
+            <textarea rows={2} className={fieldClass} value={form.guest_notes} placeholder="VIPs, accessibility needs, dress code…" onChange={(e) => setForm({ ...form, guest_notes: e.target.value })} />
+          </div>
+        </Section>
+        <Section title="Billing references">
+          <div className="flex flex-wrap gap-3">
+            <div className="min-w-40 flex-1">
+              <label className={label}>Client PO</label>
+              <input className={fieldClass} value={form.client_po} onChange={(e) => setForm({ ...form, client_po: e.target.value })} />
+            </div>
+            <div className="min-w-40 flex-1">
+              <label className={label}>Payment terms</label>
+              <input className={fieldClass} value={form.payment_terms} placeholder="e.g. 50% deposit, balance 30 days" onChange={(e) => setForm({ ...form, payment_terms: e.target.value })} />
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <div className="min-w-40 flex-1">
+              <label className={label}>DP quote numbers</label>
+              <input className={fieldClass} value={numbers.quotes} placeholder="Q-0045, Q-0051" onChange={(e) => setNumbers({ ...numbers, quotes: e.target.value })} />
+            </div>
+            <div className="min-w-40 flex-1">
+              <label className={label}>Client invoice numbers</label>
+              <input className={fieldClass} value={numbers.invoices} placeholder="INV-0123" onChange={(e) => setNumbers({ ...numbers, invoices: e.target.value })} />
+            </div>
+          </div>
+          <p className="text-xs text-on-surface-variant">Amounts stay in the invoicing app; these are the references.</p>
+        </Section>
         {ev && (
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={form.status === 'closed'} onChange={(e) => setForm({ ...form, status: e.target.checked ? 'closed' : 'active' })} />
@@ -125,7 +217,7 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
           <Button variant="text" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={save} disabled={!form.name.trim() || form.id.length < 2 || form.currency.length !== 3}>
+          <Button onClick={save} disabled={!form.name.trim() || form.id.length < 2 || form.currency.length !== 3 || badUrl}>
             {ev ? 'Save' : 'Create'}
           </Button>
         </div>
@@ -134,22 +226,54 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
   )
 }
 
-function PlanForm({ eventId, item, currency, onClose }: { eventId: string; item?: PlanItem; currency: string; onClose: () => void }) {
-  const [form, setForm] = useState({ area: item?.area ?? '', field: item?.field ?? '', value: item?.value ?? '', status: item?.status ?? ('open' as PlanStatus) })
+/** The standard areas as chips to tick; a line can sit in several. */
+function AreaPicker({ all, value, onChange }: { all: string[]; value: string[]; onChange: (v: string[]) => void }) {
+  const legacy = value.filter((a) => !all.includes(a))
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {all.map((a) => {
+        const on = value.includes(a)
+        return (
+          <button
+            key={a}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(on ? value.filter((x) => x !== a) : all.filter((x) => x === a || value.includes(x)))}
+            className={`rounded-full border px-3 py-1 text-xs ${on ? 'border-primary bg-primary-container font-medium text-on-primary-container' : 'border-outline-variant text-on-surface-variant hover:bg-surface'}`}
+          >
+            {on && <Icon name="check" className="!text-sm" />} {a}
+          </button>
+        )
+      })}
+      {legacy.length > 0 && <p className="w-full text-xs text-warning">Old area “{legacy.join(', ')}” isn't a standard one: pick the standard areas instead.</p>}
+    </div>
+  )
+}
+
+function PlanForm({ eventId, item, currency, areas, onClose }: { eventId: string; item?: PlanItem; currency: string; areas: string[]; onClose: () => void }) {
+  const [form, setForm] = useState({ field: item?.field ?? '', value: item?.value ?? '', status: item?.status ?? ('open' as PlanStatus) })
+  const [picked, setPicked] = useState<string[]>(item?.areas ?? [])
   const [costs, setCosts] = useState({ supplier_cost: money(item?.supplier_cost), client_cost: money(item?.client_cost) })
   const [unlock, setUnlock] = useState(false)
   const [error, setError] = useState('')
   const locked = item?.status === 'locked'
+  // only the value and status are locked; areas, field and costs can change freely
+  const touchesLock = locked && (form.value.trim() !== item?.value || form.status !== 'locked')
   const parsed = { supplier_cost: parseMoney(costs.supplier_cost), client_cost: parseMoney(costs.client_cost) }
   const badCost = parsed.supplier_cost === 'bad' || parsed.client_cost === 'bad'
   const save = async () => {
     setError('')
     // an emptied cost is cleared explicitly; an empty one that was never set is left alone
     const clear = (['supplier_cost', 'client_cost'] as const).filter((k) => parsed[k] === null && item?.[k] != null)
+    // only standard areas are sent; an old line left with none keeps its old area
+    const std = picked.filter((a) => areas.includes(a))
+    const moved = !item || std.join('|') !== item.areas.join('|')
     try {
       await edit(eventId, {
         plan: [
           {
+            ...(item ? { id: item.id } : {}),
+            ...(moved && std.length ? { areas: std } : {}),
             ...form,
             unlock,
             supplier_cost: parsed.supplier_cost === 'bad' ? null : parsed.supplier_cost,
@@ -166,18 +290,14 @@ function PlanForm({ eventId, item, currency, onClose }: { eventId: string; item?
   return (
     <Dialog title={item ? `${item.area} / ${item.field}` : 'Add to the plan'} onClose={onClose}>
       <div className="space-y-4">
-        {!item && (
-          <div className="flex gap-3">
-            <div className="flex-1">
-              <label className={label}>Area</label>
-              <input className={fieldClass} value={form.area} placeholder="e.g. AV" onChange={(e) => setForm({ ...form, area: e.target.value })} />
-            </div>
-            <div className="flex-1">
-              <label className={label}>Field</label>
-              <input className={fieldClass} value={form.field} placeholder="e.g. screen size" onChange={(e) => setForm({ ...form, field: e.target.value })} />
-            </div>
-          </div>
-        )}
+        <div>
+          <label className={label}>Areas (tick several if one supplier or package covers them)</label>
+          <AreaPicker all={areas} value={picked} onChange={setPicked} />
+        </div>
+        <div>
+          <label className={label}>Field</label>
+          <input className={fieldClass} value={form.field} placeholder="e.g. screen size, menu, coach hire" onChange={(e) => setForm({ ...form, field: e.target.value })} />
+        </div>
         <div>
           <label className={label}>Value</label>
           <textarea rows={2} className={fieldClass} value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} />
@@ -216,7 +336,7 @@ function PlanForm({ eventId, item, currency, onClose }: { eventId: string; item?
         {locked && (
           <label className="flex items-center gap-2 rounded-xl bg-error-container px-3 py-2 text-sm text-on-surface">
             <input type="checkbox" checked={unlock} onChange={(e) => setUnlock(e.target.checked)} />
-            This value is locked. Tick to change it anyway.
+            This value is locked. Tick to change its value or status anyway.
           </label>
         )}
         {error && <p className="text-sm text-error">{error}</p>}
@@ -224,7 +344,10 @@ function PlanForm({ eventId, item, currency, onClose }: { eventId: string; item?
           <Button variant="text" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={save} disabled={!form.area.trim() || !form.field.trim() || (locked && !unlock) || badCost}>
+          <Button
+            onClick={save}
+            disabled={(!item && !picked.some((a) => areas.includes(a))) || (item && !picked.length) || !form.field.trim() || (touchesLock && !unlock) || badCost}
+          >
             Save
           </Button>
         </div>
@@ -275,33 +398,75 @@ function OpenItemForm({ eventId, onClose }: { eventId: string; onClose: () => vo
   )
 }
 
-function PlanTab({ eventId, plan, totals, isAdmin }: { eventId: string; plan: PlanItem[]; totals: PlanTotals; isAdmin: boolean }) {
+function PlanTab({ snapshot, isAdmin }: { snapshot: TrackerSnapshot; isAdmin: boolean }) {
+  const { plan, totals, areas } = snapshot
+  const eventId = snapshot.event.id
   const [editing, setEditing] = useState<PlanItem | 'new' | null>(null)
+  const [proofFor, setProofFor] = useState<string | null>(null)
+  const [filter, setFilter] = useState('')
   const [error, setError] = useState('')
-  let lastArea = ''
+  const used = areas.filter((a) => plan.some((p) => p.areas.includes(a)))
+  const shown = filter ? plan.filter((p) => p.areas.includes(filter)) : plan
+  const proofLine = plan.find((p) => p.id === proofFor)
+  const cols = 8 + (isAdmin ? 1 : 0)
+  let lastGroup = ''
   return (
     <div className="space-y-2">
-      {plan.length ? (
+      {used.length > 1 && (
+        <div className="flex flex-wrap gap-1.5 px-1">
+          {['', ...used].map((a) => (
+            <button
+              key={a || 'all'}
+              onClick={() => setFilter(a)}
+              className={`rounded-full px-3 py-1 text-xs ${filter === a ? 'bg-secondary-container font-medium text-on-secondary-container' : 'text-on-surface-variant hover:bg-surface'}`}
+            >
+              {a || 'All'}
+            </button>
+          ))}
+        </div>
+      )}
+      {shown.length ? (
         <table className="w-full text-sm">
           <thead>
             <tr>
-              <th className={th}>Area</th>
+              <th className={th}>Areas</th>
               <th className={th}>Field</th>
               <th className={th}>Value</th>
               <th className={th}>Status</th>
               <th className={`${th} text-right`}>Supplier cost</th>
               <th className={`${th} text-right`}>Client cost</th>
+              <th className={th} title="Proof">
+                <Icon name="attach_file" className="!text-base" />
+              </th>
               <th className={`${th} hidden lg:table-cell`}>Source</th>
               {isAdmin && <th className={th} />}
             </tr>
           </thead>
           <tbody>
-            {plan.map((p) => {
-              const first = p.area.toLowerCase() !== lastArea
-              lastArea = p.area.toLowerCase()
+            {shown.map((p) => {
+              const group = p.areas[0] ?? p.area
+              const first = group !== lastGroup
+              lastGroup = group
+              const needsProof = p.status === 'locked' && !p.proof.length
               return (
                 <tr key={p.id} className={first ? 'border-t border-outline-variant' : ''}>
-                  <td className={`${td} font-medium`}>{first ? p.area : ''}</td>
+                  <td className={td}>
+                    <div className="flex flex-wrap gap-1">
+                      {p.areas.map((a, n) => (
+                        <span
+                          key={a}
+                          className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs ${n === 0 ? 'bg-surface-container-highest font-medium' : 'border border-outline-variant text-on-surface-variant'}`}
+                        >
+                          {a}
+                        </span>
+                      ))}
+                      {!p.standard && (
+                        <span className="text-xs text-warning" title="An old area name: edit the line to pick standard areas">
+                          <Icon name="warning" className="!text-sm" />
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td className={td}>{p.field}</td>
                   <td className={`${td} whitespace-pre-line`}>{p.value}</td>
                   <td className={td}>
@@ -309,6 +474,16 @@ function PlanTab({ eventId, plan, totals, isAdmin }: { eventId: string; plan: Pl
                   </td>
                   <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(p.supplier_cost)}</td>
                   <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(p.client_cost)}</td>
+                  <td className={td}>
+                    <button
+                      onClick={() => setProofFor(p.id)}
+                      title={needsProof ? 'Locked, but no proof yet' : `${p.proof.length} proof`}
+                      className={`inline-flex items-center gap-0.5 rounded-full px-1.5 text-xs tabular-nums hover:bg-surface ${needsProof ? 'text-warning' : p.proof.length ? '' : 'text-on-surface-variant opacity-60'}`}
+                    >
+                      <Icon name={needsProof ? 'report' : 'attach_file'} className="!text-base" />
+                      {p.proof.length || ''}
+                    </button>
+                  </td>
                   <td className={`${td} hidden text-xs text-on-surface-variant lg:table-cell`}>{p.last_source}</td>
                   {isAdmin && (
                     <td className={`${td} whitespace-nowrap text-right`}>
@@ -318,7 +493,7 @@ function PlanTab({ eventId, plan, totals, isAdmin }: { eventId: string; plan: Pl
                       <Button
                         variant="text"
                         className="!h-7 !px-2"
-                        title="Remove this line (logged)"
+                        title="Remove this line (logged; its proof stays on the event)"
                         onClick={() =>
                           api
                             .removePlanItem(eventId, p.id)
@@ -334,7 +509,7 @@ function PlanTab({ eventId, plan, totals, isAdmin }: { eventId: string; plan: Pl
               )
             })}
           </tbody>
-          {totals.lines_with_costs > 0 && (
+          {totals.lines_with_costs > 0 && !filter && (
             <tfoot>
               <tr className="border-t-2 border-outline-variant font-medium">
                 <td className={td} colSpan={4}>
@@ -342,8 +517,7 @@ function PlanTab({ eventId, plan, totals, isAdmin }: { eventId: string; plan: Pl
                 </td>
                 <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(totals.supplier_cost)}</td>
                 <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(totals.client_cost)}</td>
-                <td className={`${td} hidden lg:table-cell`} />
-                {isAdmin && <td className={td} />}
+                <td className={td} colSpan={cols - 6} />
               </tr>
             </tfoot>
           )}
@@ -351,13 +525,28 @@ function PlanTab({ eventId, plan, totals, isAdmin }: { eventId: string; plan: Pl
       ) : (
         <p className="px-3 py-6 text-center text-sm text-on-surface-variant">Nothing in the plan yet. The Event Producer fills it from emails, or add lines yourself.</p>
       )}
+      {filter && totals.lines_with_costs > 0 && (
+        <p className="px-3 text-xs text-on-surface-variant">Totals are for the whole event: clear the filter to see them (a line in several areas isn't split).</p>
+      )}
       {error && <p className="text-sm text-error">{error}</p>}
       {isAdmin && (
         <Button variant="text" onClick={() => setEditing('new')}>
           <Icon name="add" /> Add to the plan
         </Button>
       )}
-      {editing && <PlanForm eventId={eventId} item={editing === 'new' ? undefined : editing} currency={totals.currency} onClose={() => setEditing(null)} />}
+      {editing && (
+        <PlanForm eventId={eventId} item={editing === 'new' ? undefined : editing} currency={totals.currency} areas={areas} onClose={() => setEditing(null)} />
+      )}
+      {proofLine && (
+        <ProofPanel
+          eventId={eventId}
+          planItemId={proofLine.id}
+          title={`${proofLine.area} / ${proofLine.field}`}
+          proofs={proofLine.proof}
+          isAdmin={isAdmin}
+          onClose={() => setProofFor(null)}
+        />
+      )}
     </div>
   )
 }
@@ -471,12 +660,45 @@ function ChangeLogTab() {
   )
 }
 
+/** Guests and billing references, as short lines under the event's name. */
+function EventFacts({ ev }: { ev: TrackerEvent }) {
+  const rows: [string, ReactNode][] = []
+  if (ev.dietary) rows.push(['Dietary', ev.dietary])
+  if (ev.guest_list_url)
+    rows.push([
+      'Guest list',
+      <a href={ev.guest_list_url} target="_blank" rel="noreferrer noopener" className="underline">
+        open
+      </a>,
+    ])
+  if (ev.guest_notes) rows.push(['Guests', ev.guest_notes])
+  const billing = [
+    ev.client_po && `PO ${ev.client_po}`,
+    ev.quote_numbers.length > 0 && `Quote ${ev.quote_numbers.join(', ')}`,
+    ev.invoice_numbers.length > 0 && `Invoice ${ev.invoice_numbers.join(', ')}`,
+    ev.payment_terms,
+  ].filter(Boolean)
+  if (billing.length) rows.push(['Billing', billing.join(' · ')])
+  if (!rows.length) return null
+  return (
+    <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-sm">
+      {rows.map(([k, v]) => (
+        <div key={k} className="contents">
+          <dt className="text-xs leading-5 text-on-surface-variant">{k}</dt>
+          <dd className="whitespace-pre-line">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 /** The event tracker: each event's plan, what we're waiting on, and what changed. */
 export default function EventsView() {
   const { events, loaded, selected, snapshot, error, load, select } = useTracker()
   const isAdmin = useHub((s) => s.auth.authenticated)
   const [tab, setTab] = useState<'plan' | 'open' | 'log'>('plan')
   const [form, setForm] = useState<'new' | 'edit' | null>(null)
+  const [eventProof, setEventProof] = useState(false)
   useEffect(() => {
     load()
     const t = setInterval(load, 30_000)
@@ -540,8 +762,34 @@ export default function EventsView() {
                 {[ev.client, ev.event_date && `${ev.event_date} (${daysToGo(ev.event_date)})`, ev.id].filter(Boolean).join(' · ')}
               </p>
               {ev.notes && <p className="mt-1 whitespace-pre-line text-sm">{ev.notes}</p>}
+              <EventFacts ev={ev} />
+              <div className="mt-1 flex flex-wrap items-center gap-3 text-xs">
+                <button className="inline-flex items-center gap-1 text-on-surface-variant underline" onClick={() => setEventProof(true)}>
+                  <Icon name="attach_file" className="!text-sm" />
+                  Event proof{snapshot.proof.length ? ` (${snapshot.proof.length})` : ''}
+                </button>
+                {snapshot.locked_without_proof > 0 && (
+                  <span className="inline-flex items-center gap-1 text-warning">
+                    <Icon name="report" className="!text-sm" />
+                    {snapshot.locked_without_proof} locked line{snapshot.locked_without_proof === 1 ? '' : 's'} without proof
+                  </span>
+                )}
+              </div>
             </div>
             <div className="flex gap-4 text-sm">
+              {ev.headcount != null && (
+                <div title={ev.headcount_status === 'confirmed' ? 'Confirmed in writing' : 'An estimate'}>
+                  <div className="text-xl font-semibold tabular-nums">
+                    {ev.headcount.toLocaleString('en-SG')}
+                    {ev.headcount_status === 'confirmed' ? (
+                      <Icon name="lock" className="ml-0.5 !text-sm text-on-surface-variant" />
+                    ) : (
+                      <span className="ml-1 rounded-full bg-warning/20 px-1.5 align-middle text-[10px] font-normal">est.</span>
+                    )}
+                  </div>
+                  <div className="text-xs text-on-surface-variant">guests</div>
+                </div>
+              )}
               <div>
                 <div className="text-xl font-semibold tabular-nums">{open.length}</div>
                 <div className="text-xs text-on-surface-variant">open items</div>
@@ -586,7 +834,7 @@ export default function EventsView() {
           </nav>
 
           <div className="rounded-2xl bg-surface-container-high p-2">
-            {tab === 'plan' && <PlanTab eventId={ev.id} plan={snapshot.plan} totals={snapshot.totals} isAdmin={isAdmin} />}
+            {tab === 'plan' && <PlanTab snapshot={snapshot} isAdmin={isAdmin} />}
             {tab === 'open' && <OpenItemsTab eventId={ev.id} items={snapshot.open_items} isAdmin={isAdmin} />}
             {tab === 'log' && <ChangeLogTab />}
           </div>
@@ -594,6 +842,9 @@ export default function EventsView() {
       )}
 
       {form && <EventForm ev={form === 'edit' ? ev : undefined} onClose={() => setForm(null)} />}
+      {eventProof && ev && snapshot && (
+        <ProofPanel eventId={ev.id} planItemId={null} title={ev.name} proofs={snapshot.proof} isAdmin={isAdmin} onClose={() => setEventProof(false)} />
+      )}
     </div>
   )
 }

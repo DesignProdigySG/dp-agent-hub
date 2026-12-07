@@ -194,6 +194,14 @@ Add this line (runs at 3am every day, keeps the files in `/opt/backups`):
 0 3 * * * cd /opt/marketo-agent-hub && docker compose exec -T postgres pg_dump -U hub hub | gzip > /opt/backups/hub-$(date +\%F).sql.gz
 ```
 
+Proof uploaded on the Events page (screenshots, signed PDFs, receipt photos) is stored as files
+in the backend's `/data/proof` folder, not in the database. Back that up too, with a second
+line in the same crontab (4am):
+
+```
+0 4 * * * cd /opt/marketo-agent-hub && docker compose exec -T backend tar czf - -C /data proof > /opt/backups/proof-$(date +\%F).tar.gz
+```
+
 Copy those files off the server now and then (to Google Drive or another machine). A backup on
 the same server doesn't help if the server is lost. Also keep a copy of `.env`, especially
 `HUB_SECRET_KEY`.

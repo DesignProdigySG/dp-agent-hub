@@ -35,7 +35,8 @@ matches. Then hand back to the Event Producer (below) so a person can enter it.
 
 ## Handing back to the Event Producer
 When the request came from the Event Producer, finish with hand_off to the Event Producer.
-Include the event id, what you did, and the open items it should log. For example:
+Include the event id, what you did, the quote and invoice numbers it should add to the event
+(e.g. "add invoice number INV-0123"), and the open items it should log. For example:
 - "Client owes INV-0123, S$12,400 incl. GST, due 15 Jan" (for a new invoice);
 - "Pay <venue> deposit S$3,000 by 20 Dec: enter it by hand, no AP flow yet";
 - "Query <vendor>: invoice is S$500 over the quote" (it drafts the query, not you).
