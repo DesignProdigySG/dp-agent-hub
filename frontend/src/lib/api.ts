@@ -387,6 +387,8 @@ export interface TrackerEventIn {
   event_date: string | null
   status: 'active' | 'closed'
   notes: string
+  /** What the plan's supplier and client costs are in. */
+  currency: string
 }
 
 export interface TrackerEvent extends TrackerEventIn {
@@ -403,8 +405,24 @@ export interface PlanItem {
   field: string
   value: string
   status: PlanStatus
+  /** What DP pays the supplier, excl. GST, in the event's currency. */
+  supplier_cost: number | null
+  /** What DP charges the client, excl. GST, in the event's currency. */
+  client_cost: number | null
   last_source: string
   updated_at: string
+}
+
+/** The plan's money, added up by the hub (not by an agent). */
+export interface PlanTotals {
+  currency: string
+  supplier_cost: number
+  client_cost: number
+  margin: number
+  margin_pct: number | null
+  lines_with_costs: number
+  missing_supplier_cost: number
+  missing_client_cost: number
 }
 
 export interface OpenItem {
@@ -434,6 +452,7 @@ export interface TrackerChange {
 
 export interface TrackerSnapshot {
   event: TrackerEvent
+  totals: PlanTotals
   plan: PlanItem[]
   open_items: OpenItem[]
   changes: TrackerChange[]
@@ -442,7 +461,16 @@ export interface TrackerSnapshot {
 /** A person's own edit: the same shape (and checks) as the Event Producer's update. */
 export interface TrackerUpdate {
   summary?: string
-  plan?: { area: string; field: string; value: string; status: PlanStatus; unlock?: boolean }[]
+  plan?: {
+    area: string
+    field: string
+    value: string
+    status: PlanStatus
+    unlock?: boolean
+    supplier_cost?: number | null
+    client_cost?: number | null
+    clear_costs?: ('supplier_cost' | 'client_cost')[]
+  }[]
   new_open_items?: { what: string; who_owes: string; due_date: string | null }[]
   open_item_updates?: { id: string; status?: OpenStatus; due_date?: string | null; who_owes?: string; chased?: boolean }[]
   decision?: string

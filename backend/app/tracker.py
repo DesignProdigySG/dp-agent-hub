@@ -47,6 +47,8 @@ class EventIn(BaseModel):
     event_date: date | None = None
     status: Literal["active", "closed"] = "active"
     notes: str = Field(default="", max_length=5000)
+    currency: str = Field(default="SGD", pattern=r"^[A-Z]{3}$",
+                          description="What the plan's costs are in, e.g. SGD")
 
 
 class PlanChange(BaseModel):
@@ -60,6 +62,18 @@ class PlanChange(BaseModel):
                                     "open = still to decide")
     unlock: bool = Field(default=False,
                          description="Must be true to change a value that is currently locked")
+    supplier_cost: float | None = Field(
+        default=None, ge=0, le=1e11,
+        description="What DP pays the supplier for this line, excl. GST, in the event's "
+                    "currency, exactly as the supplier stated it. Leave out (or null) to "
+                    "keep the current cost.")
+    client_cost: float | None = Field(
+        default=None, ge=0, le=1e11,
+        description="What DP charges the client for this line, excl. GST, in the event's "
+                    "currency, exactly as DP's quote states it. Leave out (or null) to keep "
+                    "the current cost.")
+    clear_costs: list[Literal["supplier_cost", "client_cost"]] = Field(
+        default_factory=list, description="Costs to remove from this line (rarely needed)")
 
 
 class NewOpenItem(BaseModel):
@@ -74,6 +88,13 @@ class OpenItemUpdate(BaseModel):
     due_date: date | None = None
     who_owes: str | None = Field(default=None, max_length=200)
     chased: bool = Field(default=False, description="True if it was chased again (adds 1)")
+
+
+COSTS = ("supplier_cost", "client_cost")
+
+
+def _money(v: float | None) -> str:
+    return "none" if v is None else f"{v:,.2f}"
 
 
 def _key(s: str) -> str:
@@ -153,6 +174,7 @@ def snapshot(event_id: str, today: date | None = None) -> dict[str, Any]:
     order = {"open": 0, "done": 1, "cancelled": 2}
     return {
         "event": event_out(ev),
+        "totals": totals(plan, ev.currency),
         "plan": [p.model_dump(mode="json")
                  for p in sorted(plan, key=lambda p: (_key(p.area), _key(p.field)))],
         "open_items": [{**i.model_dump(mode="json"),
@@ -205,12 +227,25 @@ def apply(event_id: str, *, source: str, summary: str = "",
                     f"{item.area} / {item.field} is locked at {item.value!r}. Changing it "
                     "needs unlock: true, and say why in the summary.")
             label = f"{item.area} / {item.field}"
-            old =item.value if k in existing else None
+            old = item.value if k in existing else None
             item.value, item.status = ch.value.strip(), ch.status
             item.last_source, item.updated_at = _clean(source)[:200], now
             writes.append(item)
             touched.append(label if old is None or old == item.value
                            else f"{label}: {old} → {item.value}")
+            for name in COSTS:  # a cost changes only when given, or cleared by name
+                if name in ch.clear_costs:
+                    new = None
+                elif getattr(ch, name) is not None:
+                    new = round(getattr(ch, name), 2)
+                else:
+                    continue
+                before = getattr(item, name)
+                setattr(item, name, new)
+                if before != new:
+                    what = name.replace("_", " ")
+                    touched.append(f"{label}: {what} {_money(new)}" if before is None else
+                                   f"{label}: {what} {_money(before)} → {_money(new)}")
 
         mine = {i.id: i for i in db.exec(select(OpenItem).where(OpenItem.event_id == ev.id))}
         for up in open_update:
@@ -250,6 +285,26 @@ def apply(event_id: str, *, source: str, summary: str = "",
                                  "fields": touched})
     return {"event_id": ev.id, "change_id": change_id, "applied": touched,
             "confirmation": f"Updated the tracker for {ev.id}: {len(touched)} change(s)."}
+
+
+def totals(plan: list[PlanItem], currency: str) -> dict[str, Any]:
+    """The plan's money, added up in code: what DP pays suppliers, what it charges the client,
+    and the margin between them. Lines missing a cost are counted, so a margin built on a
+    half-costed plan says so."""
+    supplier = [p.supplier_cost for p in plan if p.supplier_cost is not None]
+    client = [p.client_cost for p in plan if p.client_cost is not None]
+    s, c = round(sum(supplier), 2), round(sum(client), 2)
+    costed = [p for p in plan if p.supplier_cost is not None or p.client_cost is not None]
+    return {
+        "currency": currency,
+        "supplier_cost": s,
+        "client_cost": c,
+        "margin": round(c - s, 2),
+        "margin_pct": round((c - s) / c * 100, 1) if c else None,
+        "lines_with_costs": len(costed),
+        "missing_supplier_cost": sum(1 for p in costed if p.supplier_cost is None),
+        "missing_client_cost": sum(1 for p in costed if p.client_cost is None),
+    }
 
 
 def remove_plan_item(event_id: str, item_id: str) -> None:

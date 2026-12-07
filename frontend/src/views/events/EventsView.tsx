@@ -7,6 +7,7 @@ import {
   type OpenItem,
   type PlanItem,
   type PlanStatus,
+  type PlanTotals,
   type TrackerEvent,
   type TrackerEventIn,
   type TrackerUpdate,
@@ -22,6 +23,18 @@ const PLAN_TONE: Record<PlanStatus, string> = {
   locked: 'bg-primary-container text-on-primary-container',
   estimate: 'bg-warning/20 text-on-surface',
   open: 'bg-surface-container-highest text-on-surface-variant',
+}
+
+/** Amounts as the hub stores them: two decimals, thousands separated. */
+function money(v: number | null | undefined) {
+  return v == null ? '' : v.toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+/** '' → no amount; otherwise a non-negative number with at most two decimals. */
+function parseMoney(s: string): number | null | 'bad' {
+  const t = s.replace(/[,\s]/g, '')
+  if (!t) return null
+  return /^\d+(\.\d{1,2})?$/.test(t) ? Number(t) : 'bad'
 }
 
 function daysToGo(date: string | null) {
@@ -44,6 +57,7 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
     event_date: ev?.event_date ?? null,
     status: ev?.status ?? 'active',
     notes: ev?.notes ?? '',
+    currency: ev?.currency ?? 'SGD',
   })
   const [error, setError] = useState('')
   const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
@@ -85,6 +99,16 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
             <label className={label}>Event date</label>
             <input type="date" className={fieldClass} value={form.event_date ?? ''} onChange={(e) => setForm({ ...form, event_date: e.target.value || null })} />
           </div>
+          <div className="w-24">
+            <label className={label}>Currency</label>
+            <input
+              className={fieldClass}
+              value={form.currency}
+              maxLength={3}
+              title="What the plan's supplier and client costs are in"
+              onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase().replace(/[^A-Z]/g, '') })}
+            />
+          </div>
         </div>
         <div>
           <label className={label}>Notes</label>
@@ -101,7 +125,7 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
           <Button variant="text" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={save} disabled={!form.name.trim() || form.id.length < 2}>
+          <Button onClick={save} disabled={!form.name.trim() || form.id.length < 2 || form.currency.length !== 3}>
             {ev ? 'Save' : 'Create'}
           </Button>
         </div>
@@ -110,15 +134,30 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
   )
 }
 
-function PlanForm({ eventId, item, onClose }: { eventId: string; item?: PlanItem; onClose: () => void }) {
+function PlanForm({ eventId, item, currency, onClose }: { eventId: string; item?: PlanItem; currency: string; onClose: () => void }) {
   const [form, setForm] = useState({ area: item?.area ?? '', field: item?.field ?? '', value: item?.value ?? '', status: item?.status ?? ('open' as PlanStatus) })
+  const [costs, setCosts] = useState({ supplier_cost: money(item?.supplier_cost), client_cost: money(item?.client_cost) })
   const [unlock, setUnlock] = useState(false)
   const [error, setError] = useState('')
   const locked = item?.status === 'locked'
+  const parsed = { supplier_cost: parseMoney(costs.supplier_cost), client_cost: parseMoney(costs.client_cost) }
+  const badCost = parsed.supplier_cost === 'bad' || parsed.client_cost === 'bad'
   const save = async () => {
     setError('')
+    // an emptied cost is cleared explicitly; an empty one that was never set is left alone
+    const clear = (['supplier_cost', 'client_cost'] as const).filter((k) => parsed[k] === null && item?.[k] != null)
     try {
-      await edit(eventId, { plan: [{ ...form, unlock }] })
+      await edit(eventId, {
+        plan: [
+          {
+            ...form,
+            unlock,
+            supplier_cost: parsed.supplier_cost === 'bad' ? null : parsed.supplier_cost,
+            client_cost: parsed.client_cost === 'bad' ? null : parsed.client_cost,
+            clear_costs: clear,
+          },
+        ],
+      })
       onClose()
     } catch (e) {
       setError((e as Error).message)
@@ -151,6 +190,29 @@ function PlanForm({ eventId, item, onClose }: { eventId: string; item?: PlanItem
             <option value="open">Open (still to decide)</option>
           </select>
         </div>
+        <div className="flex gap-3">
+          <div className="flex-1">
+            <label className={label}>Supplier cost ({currency}, excl. GST)</label>
+            <input
+              className={`${fieldClass} tabular-nums`}
+              inputMode="decimal"
+              value={costs.supplier_cost}
+              placeholder="What we pay"
+              onChange={(e) => setCosts({ ...costs, supplier_cost: e.target.value })}
+            />
+          </div>
+          <div className="flex-1">
+            <label className={label}>Client cost ({currency}, excl. GST)</label>
+            <input
+              className={`${fieldClass} tabular-nums`}
+              inputMode="decimal"
+              value={costs.client_cost}
+              placeholder="What we charge"
+              onChange={(e) => setCosts({ ...costs, client_cost: e.target.value })}
+            />
+          </div>
+        </div>
+        {badCost && <p className="text-sm text-error">Costs are plain amounts, e.g. 1200 or 1,200.50.</p>}
         {locked && (
           <label className="flex items-center gap-2 rounded-xl bg-error-container px-3 py-2 text-sm text-on-surface">
             <input type="checkbox" checked={unlock} onChange={(e) => setUnlock(e.target.checked)} />
@@ -162,7 +224,7 @@ function PlanForm({ eventId, item, onClose }: { eventId: string; item?: PlanItem
           <Button variant="text" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={save} disabled={!form.area.trim() || !form.field.trim() || (locked && !unlock)}>
+          <Button onClick={save} disabled={!form.area.trim() || !form.field.trim() || (locked && !unlock) || badCost}>
             Save
           </Button>
         </div>
@@ -213,7 +275,7 @@ function OpenItemForm({ eventId, onClose }: { eventId: string; onClose: () => vo
   )
 }
 
-function PlanTab({ eventId, plan, isAdmin }: { eventId: string; plan: PlanItem[]; isAdmin: boolean }) {
+function PlanTab({ eventId, plan, totals, isAdmin }: { eventId: string; plan: PlanItem[]; totals: PlanTotals; isAdmin: boolean }) {
   const [editing, setEditing] = useState<PlanItem | 'new' | null>(null)
   const [error, setError] = useState('')
   let lastArea = ''
@@ -227,7 +289,9 @@ function PlanTab({ eventId, plan, isAdmin }: { eventId: string; plan: PlanItem[]
               <th className={th}>Field</th>
               <th className={th}>Value</th>
               <th className={th}>Status</th>
-              <th className={`${th} hidden md:table-cell`}>Source</th>
+              <th className={`${th} text-right`}>Supplier cost</th>
+              <th className={`${th} text-right`}>Client cost</th>
+              <th className={`${th} hidden lg:table-cell`}>Source</th>
               {isAdmin && <th className={th} />}
             </tr>
           </thead>
@@ -243,7 +307,9 @@ function PlanTab({ eventId, plan, isAdmin }: { eventId: string; plan: PlanItem[]
                   <td className={td}>
                     <span className={`rounded-full px-2 py-0.5 text-xs ${PLAN_TONE[p.status]}`}>{p.status}</span>
                   </td>
-                  <td className={`${td} hidden text-xs text-on-surface-variant md:table-cell`}>{p.last_source}</td>
+                  <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(p.supplier_cost)}</td>
+                  <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(p.client_cost)}</td>
+                  <td className={`${td} hidden text-xs text-on-surface-variant lg:table-cell`}>{p.last_source}</td>
                   {isAdmin && (
                     <td className={`${td} whitespace-nowrap text-right`}>
                       <Button variant="text" className="!h-7 !px-2" title="Edit" onClick={() => setEditing(p)}>
@@ -268,6 +334,19 @@ function PlanTab({ eventId, plan, isAdmin }: { eventId: string; plan: PlanItem[]
               )
             })}
           </tbody>
+          {totals.lines_with_costs > 0 && (
+            <tfoot>
+              <tr className="border-t-2 border-outline-variant font-medium">
+                <td className={td} colSpan={4}>
+                  Total ({totals.currency}, excl. GST)
+                </td>
+                <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(totals.supplier_cost)}</td>
+                <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(totals.client_cost)}</td>
+                <td className={`${td} hidden lg:table-cell`} />
+                {isAdmin && <td className={td} />}
+              </tr>
+            </tfoot>
+          )}
         </table>
       ) : (
         <p className="px-3 py-6 text-center text-sm text-on-surface-variant">Nothing in the plan yet. The Event Producer fills it from emails, or add lines yourself.</p>
@@ -278,7 +357,7 @@ function PlanTab({ eventId, plan, isAdmin }: { eventId: string; plan: PlanItem[]
           <Icon name="add" /> Add to the plan
         </Button>
       )}
-      {editing && <PlanForm eventId={eventId} item={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+      {editing && <PlanForm eventId={eventId} item={editing === 'new' ? undefined : editing} currency={totals.currency} onClose={() => setEditing(null)} />}
     </div>
   )
 }
@@ -407,6 +486,8 @@ export default function EventsView() {
   const ev = snapshot?.event
   const open = snapshot?.open_items.filter((i) => i.status === 'open') ?? []
   const overdue = open.filter((i) => i.overdue).length
+  const totals = snapshot?.totals
+  const missingCosts = totals ? totals.missing_supplier_cost + totals.missing_client_cost : 0
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto rounded-3xl bg-surface-container p-4">
@@ -469,6 +550,18 @@ export default function EventsView() {
                 <div className={`text-xl font-semibold tabular-nums ${overdue ? 'text-error' : ''}`}>{overdue}</div>
                 <div className="text-xs text-on-surface-variant">overdue</div>
               </div>
+              {totals && totals.lines_with_costs > 0 && (
+                <div title={`Client ${money(totals.client_cost)} − supplier ${money(totals.supplier_cost)} ${totals.currency}, excl. GST`}>
+                  <div className={`text-xl font-semibold tabular-nums ${totals.margin < 0 ? 'text-error' : ''}`}>
+                    {money(totals.margin)}
+                    {totals.margin_pct != null && <span className="ml-1 text-sm font-normal text-on-surface-variant">{totals.margin_pct}%</span>}
+                  </div>
+                  <div className="text-xs text-on-surface-variant">
+                    margin ({totals.currency})
+                    {missingCosts > 0 && <span className="text-warning"> · {missingCosts} cost{missingCosts === 1 ? '' : 's'} missing</span>}
+                  </div>
+                </div>
+              )}
             </div>
           </section>
 
@@ -493,7 +586,7 @@ export default function EventsView() {
           </nav>
 
           <div className="rounded-2xl bg-surface-container-high p-2">
-            {tab === 'plan' && <PlanTab eventId={ev.id} plan={snapshot.plan} isAdmin={isAdmin} />}
+            {tab === 'plan' && <PlanTab eventId={ev.id} plan={snapshot.plan} totals={snapshot.totals} isAdmin={isAdmin} />}
             {tab === 'open' && <OpenItemsTab eventId={ev.id} items={snapshot.open_items} isAdmin={isAdmin} />}
             {tab === 'log' && <ChangeLogTab />}
           </div>

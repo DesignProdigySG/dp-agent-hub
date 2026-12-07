@@ -189,6 +189,8 @@ async def update_tracker(event_id: str, source: str, summary: str, runtime: Tool
     changes. A person approves it (and may edit it) first. source: where it came from, e.g.
     "Email from venue (Jane), 2 Dec". summary: one or two sentences on what changed and why.
     plan: values to set (area, field, value, status); a locked value needs unlock: true.
+    A plan line can also carry supplier_cost (what DP pays) and client_cost (what DP
+    charges), excl. GST in the event's currency, exactly as stated in a quote or invoice.
     new_open_items: things now owed by someone (what, who_owes, due_date). open_item_updates:
     by id, mark done / cancelled, move the due date or record a chase. decision: what was
     decided, if anything. The change log entry is written automatically."""

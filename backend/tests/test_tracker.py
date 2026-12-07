@@ -65,6 +65,49 @@ def test_a_locked_value_only_changes_with_unlock(db):
     assert out["applied"] == ["Guests / headcount: 120 → 140"]
 
 
+def test_costs_are_kept_unless_given_and_added_up_in_code(db):
+    from app import tracker
+
+    tracker.create_event(tracker.EventIn(id="gala", name="Gala", currency="SGD"))
+    tracker.apply("gala", source="Quote from AV Co", plan=[
+        {"area": "AV", "field": "screen", "value": "4m LED", "status": "estimate",
+         "supplier_cost": 1200, "client_cost": 1800},
+        {"area": "Venue", "field": "room", "value": "Ballroom", "status": "locked",
+         "supplier_cost": 5000.555}])
+    snap = tracker.snapshot("gala")
+    by = {p["field"]: p for p in snap["plan"]}
+    assert (by["screen"]["supplier_cost"], by["screen"]["client_cost"]) == (1200, 1800)
+    assert by["room"]["supplier_cost"] == 5000.56 and by["room"]["client_cost"] is None
+    t = snap["totals"]
+    assert (t["supplier_cost"], t["client_cost"], t["margin"]) == (6200.56, 1800, -4400.56)
+    assert t["missing_client_cost"] == 1 and t["missing_supplier_cost"] == 0
+    assert t["currency"] == "SGD" and t["lines_with_costs"] == 2
+
+    # a value change that leaves the costs out (or null) keeps them
+    out = tracker.apply("gala", source="email", plan=[
+        {"area": "AV", "field": "screen", "value": "5m LED", "status": "estimate",
+         "supplier_cost": None}])
+    by = {p["field"]: p for p in tracker.snapshot("gala")["plan"]}
+    assert (by["screen"]["supplier_cost"], by["screen"]["client_cost"]) == (1200, 1800)
+    assert out["applied"] == ["AV / screen: 4m LED → 5m LED"]
+
+    # costs on a locked line change without unlocking its value; clearing is explicit
+    out = tracker.apply("gala", source="Venue invoice", plan=[
+        {"area": "Venue", "field": "room", "value": "Ballroom", "status": "locked",
+         "client_cost": 6500},
+        {"area": "AV", "field": "screen", "value": "5m LED", "status": "estimate",
+         "clear_costs": ["supplier_cost"]}])
+    assert "Venue / room: client cost 6,500.00" in out["applied"]
+    assert "AV / screen: supplier cost 1,200.00 → none" in out["applied"]
+    t = tracker.snapshot("gala")["totals"]
+    assert (t["supplier_cost"], t["client_cost"], t["margin"]) == (5000.56, 8300, 3299.44)
+    assert t["margin_pct"] == 39.8
+
+    with pytest.raises(tracker.TrackerError):
+        tracker.apply("gala", source="x", plan=[
+            {"area": "AV", "field": "screen", "value": "5m", "supplier_cost": -5}])
+
+
 def test_a_bad_update_writes_nothing(db):
     from app import tracker
 

@@ -11,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     Index,
     Integer,
+    Numeric,
     Text,
     UniqueConstraint,
 )
@@ -420,8 +421,12 @@ class TrackerEvent(SQLModel, table=True):
     event_date: date | None = Field(default=None, sa_type=Date)
     status: str = "active"  # active | closed
     notes: str = Field(default="", sa_type=Text)
+    currency: str = "SGD"  # what the plan's supplier and client costs are in
     created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
     updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+
+
+MONEY = Numeric(14, 2, asdecimal=False)
 
 
 class PlanItem(SQLModel, table=True):
@@ -436,6 +441,10 @@ class PlanItem(SQLModel, table=True):
     field: str
     value: str = Field(default="", sa_type=Text)
     status: str = "open"  # locked | estimate | open
+    # what DP pays the supplier, and what DP charges the client, for this line (excl. GST,
+    # in the event's currency); either may be unknown
+    supplier_cost: float | None = Field(default=None, sa_type=MONEY)
+    client_cost: float | None = Field(default=None, sa_type=MONEY)
     last_source: str = ""
     updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
 
