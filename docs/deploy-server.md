@@ -162,7 +162,10 @@ Tailscale makes a private network between your team's devices and the server.
 Open your hub address. Sign in with the `ADMIN_PASSWORD` you set. Then, in **Settings**:
 
 1. **LLM router**: paste your Anthropic key and press **Test**.
-2. **Web search**: paste your Brave key.
+2. **Web search**: paste your Brave key. Optionally add a **page reader key** (jina.ai/reader)
+   too. The research agents then also read pages built with JavaScript, and the address of each
+   such page is sent to Jina. Without the key, those pages are skipped and the agents use the
+   search excerpts.
 3. **Marketo**: leave on `demo` until you're ready to connect a **sandbox**.
 
 Install the sample agents on the server:
@@ -171,7 +174,8 @@ Install the sample agents on the server:
 cd /opt/marketo-agent-hub
 for p in data_doctor data_health_scan designer lead_finder icp_finder \
          reader_researcher proof_librarian moment_scout moment_writer \
-         event_producer vendor_researcher daily_reviewer ap_ar; do
+         event_producer vendor_researcher daily_reviewer ap_ar \
+         terrain_researcher positioning_strategist; do
   docker compose exec backend python -m app.presets $p
 done
 ```

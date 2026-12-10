@@ -97,6 +97,8 @@ interface ReviewItem {
   design_id: string | null
   /** a fix round: each step, for its agent */
   steps?: { agent: string; title: string; brief: string }[]
+  /** a client library save: the document, to read before approving */
+  text?: string
 }
 
 const reviewItems = (details: Record<string, unknown>): ReviewItem[] => (Array.isArray(details.items) ? (details.items as ReviewItem[]) : [])
@@ -158,6 +160,14 @@ function ReviewItems({ items, ticked, onTick }: { items: ReviewItem[]; ticked?: 
                 </li>
               ))}
             </ol>
+          )}
+          {it.text && (
+            <details className="mt-2" open={items.length === 1}>
+              <summary className="cursor-pointer text-xs font-medium text-primary">Read the document ({it.text.length.toLocaleString()} characters)</summary>
+              <div className="mt-2 max-h-[420px] overflow-y-auto rounded-xl bg-surface p-3">
+                <Markdown text={it.text} className="text-sm" />
+              </div>
+            </details>
           )}
           {open === i && it.design_id && (
             <div className="mt-2">

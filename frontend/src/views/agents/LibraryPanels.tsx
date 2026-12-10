@@ -255,9 +255,21 @@ export function KnowledgePanel({ library }: { library: Library }) {
             </>
           }
           actions={
-            <Button variant="text" onClick={reindex} title="Re-embed every document with the current model">
-              <Icon name="refresh" /> Re-index all
-            </Button>
+            <>
+              {current && (
+                <a
+                  href={api.knowledgeDocxUrl(current.id)}
+                  download
+                  title="Download the saved version as a Word document (headings, lists, tables and links kept)"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-primary hover:bg-primary/10"
+                >
+                  <Icon name="description" /> Download Word
+                </a>
+              )}
+              <Button variant="text" onClick={reindex} title="Re-embed every document with the current model">
+                <Icon name="refresh" /> Re-index all
+              </Button>
+            </>
           }
         >
           {ready ? (

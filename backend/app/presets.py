@@ -23,6 +23,11 @@ Event agents (the event tracker on the Events page):
     python -m app.presets daily_reviewer     # each morning -> a digest (read-only)
     python -m app.presets ap_ar              # quote -> draft client invoice -> Xero draft
 
+Positioning (DP's Adaptive Market Terrain Playbook: McHarg layers, phases, plays, TAM/SAM/SOM):
+
+    python -m app.presets terrain_researcher      # company + country -> a sourced fact pack
+    python -m app.presets positioning_strategist  # fact pack -> a Positioning Report
+
 An "add-on" preset (`addon=True`) never replaces anything: it adds its skills and its task
 template to an existing agent and leaves the rest of the agent as it is.
 
@@ -283,7 +288,7 @@ READER_RESEARCHER = Preset(
     },
     docs=READER_FIRST_DOCS,
     skills=LENS_SKILLS,
-    tools=["web_search", "fetch_page", "find_client_docs", "save_client_doc"],
+    tools=["web_search", "fetch_page", "find_client_docs", "draft_client_doc", "save_client_doc"],
 )
 
 PROOF_LIBRARIAN = Preset(
@@ -307,7 +312,7 @@ PROOF_LIBRARIAN = Preset(
         )],
     },
     docs=READER_FIRST_DOCS,
-    tools=["fetch_page", "web_search", "find_client_docs", "save_client_doc"],
+    tools=["fetch_page", "web_search", "find_client_docs", "draft_client_doc", "save_client_doc"],
 )
 
 MOMENT_SCOUT = Preset(
@@ -361,7 +366,7 @@ MOMENT_WRITER = Preset(
     },
     docs=READER_FIRST_DOCS,
     skills=FORMAT_SKILLS,
-    tools=["find_client_docs", "save_client_doc"],
+    tools=["find_client_docs", "draft_client_doc", "save_client_doc"],
 )
 
 EVENT_PRODUCER = Preset(
@@ -463,6 +468,61 @@ AP_AR = Preset(
            "invoicing_invoice_from_quote", "invoicing_push_to_xero", "hand_off"],
 )
 
+TERRAIN_DOCS = [{"title": "Adaptive Market Terrain Playbook",
+                 "content": _text("market_terrain_playbook")}]
+
+TERRAIN_RESEARCHER = Preset(
+    agent={
+        "id": "terrain_researcher",
+        "name": "Market Terrain Researcher",
+        "title": "Maps a company's market in a country, layer by layer, with sources",
+        "color": "#2a9d8f",
+        "character": "the-private-investigator",
+        "home_zone": Zone.CAMPAIGNS,
+        "model_tier": "standard",
+        "instructions": _text("terrain_researcher"),
+        "max_steps": 50,  # the hub's ceiling
+        "templates": [TaskTemplate(
+            title="Positioning report for a company in a country",
+            description=(
+                "Company: Equinix (example; replace)\n"
+                "Country: Singapore\n"
+                "Website (optional): https://www.equinix.com\n"
+                "What they sell (optional): data centres and interconnection\n"
+                "Known competitors (optional):\n"
+                "Focus (optional): e.g. one product line, or enterprise vs mid-market"),
+        )],
+    },
+    docs=TERRAIN_DOCS,
+    # no library writes: its fact pack goes to the Strategist through an approved hand-off
+    tools=["web_search", "fetch_page", "find_client_docs", "hand_off"],
+)
+
+POSITIONING_STRATEGIST = Preset(
+    agent={
+        "id": "positioning_strategist",
+        "name": "Positioning Strategist",
+        "title": "Turns a market fact pack into a Positioning Report",
+        "color": "#264653",
+        "character": "the-campaigner",
+        "home_zone": Zone.CAMPAIGNS,
+        "model_tier": "strong",
+        "instructions": _text("positioning_strategist"),
+        "max_steps": 30,
+        "templates": [TaskTemplate(
+            title="Write a Positioning Report",
+            description=(
+                "Company: (replace)\n"
+                "Country: (replace)\n"
+                "Paste or attach the fact pack (usually this comes from the Market Terrain "
+                "Researcher)."),
+        )],
+    },
+    docs=TERRAIN_DOCS,
+    tools=["find_client_docs", "draft_client_doc", "save_client_doc", "web_search",
+           "fetch_page"],
+)
+
 PRESETS = {"data_doctor": DATA_DOCTOR,
            "data_health_scan": DATA_HEALTH_SCAN,
            "designer": DESIGNER,
@@ -475,7 +535,9 @@ PRESETS = {"data_doctor": DATA_DOCTOR,
            "event_producer": EVENT_PRODUCER,
            "vendor_researcher": VENDOR_RESEARCHER,
            "daily_reviewer": DAILY_REVIEWER,
-           "ap_ar": AP_AR}
+           "ap_ar": AP_AR,
+           "terrain_researcher": TERRAIN_RESEARCHER,
+           "positioning_strategist": POSITIONING_STRATEGIST}
 READER_FIRST = ("reader_researcher", "proof_librarian", "moment_scout", "moment_writer")
 
 # What converting an existing agent to a workflow preset replaces; its identity (name,

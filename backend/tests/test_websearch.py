@@ -32,16 +32,20 @@ def test_search_sends_the_key_in_a_header_and_returns_results(env, monkeypatch):
         seen.append(request)
         return httpx.Response(200, json={"web": {"results": [
             {"title": "Acme", "url": "https://acme.test", "description": "Widgets",
-             "age": "2 days ago"}]}})
+             "age": "2 days ago"},
+            {"title": "Acme reviews", "url": "https://reviews.test/acme", "description": "4.5",
+             "age": "", "extra_snippets": [f"excerpt {i}" for i in range(8)]}]}})
 
     out = search(handler, count=500, freshness="pm")
-    assert out == [{"title": "Acme", "url": "https://acme.test", "description": "Widgets",
-                    "age": "2 days ago"}]
+    assert out[0] == {"title": "Acme", "url": "https://acme.test", "description": "Widgets",
+                      "age": "2 days ago"}
+    assert out[1]["extra_snippets"] == [f"excerpt {i}" for i in range(websearch.MAX_SNIPPETS)]
     req = seen[0]
     assert req.headers["X-Subscription-Token"] == "brave-key"
     assert "brave-key" not in str(req.url)
     assert req.url.params["count"] == str(websearch.MAX_RESULTS)
     assert req.url.params["freshness"] == "pm"
+    assert req.url.params["extra_snippets"] == "true"
 
 
 def test_search_errors_do_not_leak_the_key(env, monkeypatch):

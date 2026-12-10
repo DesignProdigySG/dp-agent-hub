@@ -11,6 +11,10 @@ pinned into the run's state (`registry.run_config`) and is applied by middleware
   * HubRuntime        — the agent's prompt (instructions, skills, knowledge, memories),
                          model tier and tool set, plus the 3D/board progress events.
 
+Broken tool calls never reach a reviewer: when a reply was cut off at the output limit, or a
+call is missing required arguments, the call is marked on the reply (`broken_calls`), skips
+approval and goes straight back to the agent as an error it can fix.
+
 Tools are resolved per run (LangChain's dynamic-tools pattern: `wrap_model_call` picks them,
 `wrap_tool_call` binds them), so MCP tools loaded at runtime work the same as the hub's own.
 Long-term memory lives in the LangGraph store under ("agents", <agent_id>, "memories").
@@ -75,6 +79,49 @@ def _clip(value: Any) -> Any:
     if isinstance(value, str) and len(value) > RESULT_CHARS:
         return value[:RESULT_CHARS] + "… [truncated]"
     return value
+
+
+def _required(t) -> list[str]:
+    """The arguments a tool's caller must give (injected ones, like runtime, excluded)."""
+    try:
+        schema = t.tool_call_schema
+        js = schema if isinstance(schema, dict) else schema.model_json_schema()
+        return list(js.get("required") or [])
+    except Exception:  # an unusual schema: let the tool itself validate
+        return []
+
+
+def _mark_broken(message: Any, tools: dict[str, Any], toolset: dict[str, str]) -> None:
+    """Note on the model's reply which tool calls can't run as sent, and why."""
+    if not isinstance(message, AIMessage) or not message.tool_calls:
+        return
+    meta = message.response_metadata or {}
+    broken: dict[str, str] = {}
+    for call in message.tool_calls:
+        if meta.get("truncated"):
+            tip = (" For a long document, write it in parts with draft_client_doc, then save "
+                   "the draft." if "draft_client_doc" in toolset else "")
+            broken[call["id"]] = (
+                f"Your reply was cut off at the output limit ({meta.get('max_tokens', '?')} "
+                "tokens), so this call was incomplete and was not run (nobody was asked to "
+                f"approve it). Send less in one reply.{tip}")
+            continue
+        t = tools.get(call["name"])
+        missing = [a for a in (_required(t) if t is not None else [])
+                   if a not in (call.get("args") or {})]
+        if missing:
+            broken[call["id"]] = (f"Missing required argument(s): {', '.join(missing)}. The "
+                                  "call was not run; send it again with them.")
+    if broken:
+        message.response_metadata = {**meta, "broken_calls": broken}
+
+
+def _broken_reason(state: dict, call_id: str) -> str | None:
+    """Why a tool call from the latest reply can't run, if it was marked broken."""
+    for m in reversed(state.get("messages", [])):
+        if isinstance(m, AIMessage) and any(c["id"] == call_id for c in m.tool_calls):
+            return (m.response_metadata or {}).get("broken_calls", {}).get(call_id)
+    return None
 
 
 @dataclass
@@ -153,17 +200,24 @@ class HubRuntime(AgentMiddleware):
     async def awrap_model_call(self, request, handler):
         state, cfg = request.state, request.state["config"]
         tools, _ = await tools_for(cfg)
-        return await handler(request.override(
+        response = await handler(request.override(
             model=RouterChatModel(tier=cfg.get("model_tier", "standard"),
                                   agent_id=state["agent_id"], task_id=state.get("task_id")),
             tools=[tools[n] for n in state.get("toolset", {}) if n in tools],
             system_message=SystemMessage(state.get("system", "")),
         ))
+        messages = getattr(response, "result", None) or [response]
+        for m in messages:
+            _mark_broken(m, tools, state.get("toolset", {}))
+        return response
 
     async def awrap_tool_call(self, request, handler):
         call, state = request.tool_call, request.state
         tools, _ = await tools_for(state["config"])
         t = tools.get(call["name"]) if call["name"] in state.get("toolset", {}) else None
+        if reason := _broken_reason(state, call["id"]):
+            return ToolMessage(reason, tool_call_id=call["id"], name=call["name"],
+                               status="error")
         if t is None:
             return ToolMessage(f"Tool {call['name']!r} is not available to you.",
                                tool_call_id=call["id"], name=call["name"], status="error")
@@ -214,6 +268,8 @@ def _gated(request) -> bool:
     risk = state.get("toolset", {}).get(request.tool_call["name"])
     if risk is None:  # not one of the agent's tools: HubRuntime refuses it without running
         return False
+    if _broken_reason(state, request.tool_call["id"]):  # cut off or incomplete: back to the
+        return False  # agent as an error, never to a reviewer
     return needs_approval(risk, state.get("config", {}).get("autonomy", "approve_writes"))
 
 

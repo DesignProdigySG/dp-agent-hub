@@ -4,6 +4,11 @@ Docs are ordinary knowledge documents titled "<Client> · <Kind>" or "<Client> �
 <Subject>", e.g. "VAIO · Reader Profile · IT Director" or "VAIO · Proof Bank". Any agent with
 the client library tools can find them by client name, whether or not they are attached to it.
 Saving is a write tool, so a person approves each save first.
+
+Long documents are written in parts: each part goes into the task's draft (a file on the task,
+so people can read it as it grows; no approval needed, nothing is published), then one save
+publishes the whole draft. One reply can't hold a 10-section report, so this is how reports
+get saved without being cut off.
 """
 
 from typing import Any
@@ -11,13 +16,16 @@ from typing import Any
 from sqlmodel import select
 
 from app import knowledge
-from app.db import KnowledgeDoc, audit, session
+from app.db import KnowledgeDoc, TaskAttachment, audit, session
 from app.events.schema import utcnow
 
 SEP = " · "
-KINDS = ("Reader Profile", "Moment Library", "Proof Bank", "Messaging Framework")
+KINDS = ("Reader Profile", "Moment Library", "Proof Bank", "Messaging Framework",
+         "Positioning Report")
 MAX_DOC_CHARS = 12_000  # per document returned to an agent
 MAX_DOCS = 10
+DRAFT_NAME = "Draft for the client library.md"
+MAX_DRAFT_CHARS = 300_000
 
 
 class LibraryError(ValueError):
@@ -95,3 +103,43 @@ async def save(client: str, kind: str, subject: str, content: str,
     audit("knowledge_saved", f"{'Updated' if existed else 'Saved'} {title}",
           agent_id=agent_id, task_id=task_id, data={"doc_id": doc_id})
     return {"saved": title, "doc_id": doc_id, "replaced_existing": existed}
+
+
+# --- drafts: long documents written in parts ----------------------------------------------------
+
+def _draft_row(s, task_id: str) -> TaskAttachment | None:
+    return s.exec(select(TaskAttachment).where(TaskAttachment.task_id == task_id,
+                                               TaskAttachment.filename == DRAFT_NAME)).first()
+
+
+def draft_text(task_id: str | None) -> str:
+    if not task_id:
+        return ""
+    with session() as s:
+        row = _draft_row(s, task_id)
+        return row.text if row else ""
+
+
+def add_to_draft(task_id: str | None, content: str, start_over: bool = False) -> dict[str, Any]:
+    """Append a part to the task's draft (or replace the draft with it)."""
+    if not task_id:
+        raise LibraryError("Drafts belong to a task; this run has none.")
+    part = content.strip()
+    if not part:
+        raise LibraryError("The part is empty.")
+    with session() as s:
+        row = _draft_row(s, task_id)
+        if row is None:
+            row = TaskAttachment(task_id=task_id, filename=DRAFT_NAME, mime="text/markdown")
+        text = part if start_over or not row.text else f"{row.text.rstrip()}\n\n{part}"
+        if len(text) > MAX_DRAFT_CHARS:
+            raise LibraryError(f"The draft would be over {MAX_DRAFT_CHARS:,} characters; "
+                               "shorten it.")
+        row.text, row.size = text, len(text.encode())
+        s.add(row)
+        s.commit()
+    headings = [ln.strip() for ln in text.splitlines() if ln.startswith("#")]
+    return {"draft_chars": len(text), "headings_so_far": headings[-30:],
+            "next": "Add the next part, or call save_client_doc with content empty to save "
+                    "the whole draft."}
+

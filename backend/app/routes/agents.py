@@ -4,12 +4,13 @@ The roster (GET /agents) is visible to viewers; full configs and every change ne
 """
 
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlmodel import select
 
-from app import knowledge, reporting
+from app import docx_export, knowledge, reporting
 from app.agents import registry
 from app.agents.tools import catalog, memory_namespace, public
 from app.db import KnowledgeChunk, KnowledgeDoc, Skill, audit, session
@@ -254,6 +255,23 @@ def get_doc(doc_id: str) -> dict[str, Any]:
     if d is None:
         raise HTTPException(404, "document not found")
     return {**_doc_out(d), "content": d.content}
+
+
+@admin.get("/knowledge/{doc_id}/docx")
+def download_doc(doc_id: str) -> Response:
+    """The document as a Word file (Markdown headings, lists, tables and links kept)."""
+    with session() as s:
+        d = s.get(KnowledgeDoc, doc_id)
+    if d is None:
+        raise HTTPException(404, "document not found")
+    name = docx_export.filename(d.title)
+    ascii_name = name.encode("ascii", "ignore").decode() or "document.docx"
+    return Response(
+        docx_export.to_docx(d.content, d.title),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{ascii_name}"; '
+                                        f"filename*=UTF-8''{quote(name)}",
+                 "X-Content-Type-Options": "nosniff"})
 
 
 @admin.post("/knowledge", status_code=201)

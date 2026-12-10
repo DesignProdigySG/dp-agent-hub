@@ -139,6 +139,7 @@ class Completion:
     cost_usd: float | None
     tool_calls: list[dict[str, Any]] = field(default_factory=list)  # [{id, name, args}]
     model: str = ""
+    truncated: bool = False  # stopped at max_tokens: the text or a tool call may be cut off
 
 
 @dataclass
@@ -356,7 +357,8 @@ class LLMRouter:
         cost = ((usage.input_tokens + 1.25 * cached_write + 0.1 * cached_read) * price[0]
                 + usage.output_tokens * price[1]) / 1e6 if price else None
         return Completion(text, usage.input_tokens + cached_read + cached_write,
-                          usage.output_tokens, cost, calls)
+                          usage.output_tokens, cost, calls,
+                          truncated=response.stop_reason == "max_tokens")
 
     async def _call_litellm(self, settings: Settings, spec: str, provider: str, system: str,
                             messages: list[dict], tools: list[ToolDef],
@@ -392,7 +394,8 @@ class LLMRouter:
         except Exception:
             cost = None
         return Completion(text, getattr(usage, "prompt_tokens", 0) or 0,
-                          getattr(usage, "completion_tokens", 0) or 0, cost, calls)
+                          getattr(usage, "completion_tokens", 0) or 0, cost, calls,
+                          truncated=response.choices[0].finish_reason == "length")
 
     async def _record(self, agent_id, task_id, tier, spec, ok, started, result=None, error=""):
         row = LlmUsage(

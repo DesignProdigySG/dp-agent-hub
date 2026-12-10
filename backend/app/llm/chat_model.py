@@ -104,6 +104,8 @@ class RouterChatModel(BaseChatModel):
             usage_metadata={"input_tokens": reply.input_tokens,
                             "output_tokens": reply.output_tokens,
                             "total_tokens": reply.input_tokens + reply.output_tokens},
-            response_metadata={"model_name": reply.model, "cost_usd": reply.cost_usd},
+            response_metadata={"model_name": reply.model, "cost_usd": reply.cost_usd,
+                               **({"truncated": True, "max_tokens": self.max_tokens}
+                                  if reply.truncated else {})},
         )
         return ChatResult(generations=[ChatGeneration(message=message)])

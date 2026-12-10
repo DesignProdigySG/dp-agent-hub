@@ -702,6 +702,8 @@ export const api = {
 
   knowledge: () => request<{ docs: KnowledgeDoc[]; vector_search: boolean }>('GET', '/knowledge'),
   knowledgeDoc: (id: string) => request<KnowledgeDoc>('GET', `/knowledge/${id}`),
+  /** A plain link (the browser sends the sign-in cookie): the document as a Word file. */
+  knowledgeDocxUrl: (id: string) => `/api/knowledge/${encodeURIComponent(id)}/docx`,
   createDoc: (d: { title: string; source: string; content: string }) => request<KnowledgeDoc>('POST', '/knowledge', d),
   updateDoc: (id: string, d: { title: string; source: string; content: string }) => request<KnowledgeDoc>('PUT', `/knowledge/${id}`, d),
   deleteDoc: (id: string) => request<void>('DELETE', `/knowledge/${id}`),

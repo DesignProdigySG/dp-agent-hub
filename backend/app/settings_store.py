@@ -153,6 +153,10 @@ FIELDS: list[FieldSpec] = [
     FieldSpec("smtp_password", "email", "Password / app password", "secret"),
     FieldSpec("brave_api_key", "websearch", "Brave Search API key", "secret",
               "brave.com/search/api. Used by the web_search tool."),
+    FieldSpec("reader_api_key", "websearch", "Page reader API key (optional)", "secret",
+              "jina.ai/reader. Only for pages built with JavaScript that fetch_page can't read "
+              "itself; the address of each such page is sent to Jina. Leave empty to turn it "
+              "off."),
     FieldSpec("invoicing_api_url", "invoicing", "App address", "url",
               "The app's web address, without a path.",
               placeholder="https://dp-quotation-invoicing.vercel.app"),

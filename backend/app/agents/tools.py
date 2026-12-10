@@ -119,8 +119,10 @@ async def kpi_history(days: int = 30,
 
 @tool
 async def web_search(query: str, count: int = 10, freshness: str | None = None) -> list:
-    """Search the web (Brave Search). Returns up to 20 results with title, url, description
-    and age. freshness limits recency: "pd" day, "pw" week, "pm" month, "py" year."""
+    """Search the web (Brave Search). Returns up to 20 results with title, url, description,
+    age and extra_snippets (longer excerpts from the page: quotable, with the url, when the
+    page itself can't be read). freshness limits recency: "pd" day, "pw" week, "pm" month,
+    "py" year."""
     try:
         return await websearch.brave_search(query, count, freshness)
     except websearch.SearchError as e:
@@ -128,38 +130,63 @@ async def web_search(query: str, count: int = 10, freshness: str | None = None) 
 
 
 @tool
-async def fetch_page(url: str) -> dict:
-    """Read a public web page as plain text (up to 20,000 characters): reviews, competitor
-    homepages, case studies, job posts, forum threads. Returns url, title, text and whether
-    it was truncated. Logged-in sites (e.g. LinkedIn) can't be read."""
+async def fetch_page(url: str, offset: int = 0) -> dict:
+    """Read a public web page or PDF (annual reports, regulator papers) as plain text, 20,000
+    characters at a time. Returns url, title, text, truncated, and for long documents
+    next_offset: call again with offset=next_offset to read on. PDFs mark pages "[Page n]".
+    On failure returns error and error_kind: "blocked" means the site refuses automated
+    readers, so don't retry it; use its search excerpt or another source. A "note" means the
+    page gave very little text (built with JavaScript). Logged-in sites (e.g. LinkedIn) can't
+    be read."""
     try:
-        return await webfetch.fetch_page(url)
+        return await webfetch.fetch_page(url, offset=offset)
     except webfetch.FetchError as e:
-        return {"url": url, "error": str(e)}
+        return {"url": url, "error": str(e), "error_kind": e.kind}
 
 
 @tool
 async def find_client_docs(client: str, query: str = "") -> dict:
     """Read what the team has saved about a client: Reader Profiles, Moment Library, Proof
-    Bank, Messaging Framework. Without a query, returns each document's text; with a query,
-    the best-matching passages. Always check this before researching or writing for a
-    client."""
+    Bank, Messaging Framework, Positioning Report. Without a query, returns each document's
+    text; with a query, the best-matching passages. Always check this before researching or
+    writing for a client."""
     return await client_library.find(client, query)
 
 
 @tool
-async def save_client_doc(client: str, kind: str, subject: str, content: str,
-                          runtime: ToolRuntime) -> dict:
+async def save_client_doc(client: str, kind: str, runtime: ToolRuntime, subject: str = "",
+                          content: str = "") -> dict:
     """Save a document to the client's library (a person approves it first). kind: one of
-    "Reader Profile", "Moment Library", "Proof Bank", "Messaging Framework". subject: what it
-    covers within the client, e.g. the persona ("IT Director"); may be empty. content: the
-    whole document in Markdown, with source links. Saving the same client, kind and subject
-    replaces the earlier version, so include everything worth keeping."""
+    "Reader Profile", "Moment Library", "Proof Bank", "Messaging Framework", "Positioning
+    Report". subject: what it covers within the client, e.g. the persona ("IT Director") or,
+    for a Positioning Report, the country; may be empty. content: the whole document in
+    Markdown, with source links. Leave content empty to save this task's draft (written in
+    parts with draft_client_doc): do that for anything over about 2,000 words, since one reply
+    can't hold a long document. Saving the same client, kind and subject replaces the earlier
+    version, so include everything worth keeping."""
     state = runtime.state
+    text = content.strip() or client_library.draft_text(state.get("task_id"))
+    if not text:
+        return {"error": "Nothing to save: pass content, or write the document with "
+                         "draft_client_doc first and then save with content empty."}
     try:
-        return await client_library.save(client, kind, subject, content,
+        return await client_library.save(client, kind, subject, text,
                                           agent_id=state.get("agent_id"),
                                           task_id=state.get("task_id"))
+    except client_library.LibraryError as e:
+        return {"error": str(e)}
+
+
+@tool
+async def draft_client_doc(content: str, runtime: ToolRuntime, start_over: bool = False) -> dict:
+    """Write a long client library document in parts. Each call adds one part (one to three
+    sections of Markdown, with their headings) to this task's draft; start_over=true replaces
+    the draft with this part. Nothing is published and no approval is needed. When the draft
+    is complete, call save_client_doc with content empty to save it (that save is approved).
+    Returns the draft's length and its headings so far."""
+    try:
+        return await asyncio.to_thread(client_library.add_to_draft, runtime.state.get("task_id"),
+                                       content, start_over)
     except client_library.LibraryError as e:
         return {"error": str(e)}
 
@@ -475,6 +502,7 @@ HUB_TOOLS: list[BaseTool] = [
     _tag(fetch_page, "read", "Web", Zone.CAMPAIGNS),
     _tag(find_client_docs, "read", "Client library", None),
     _tag(save_client_doc, "write", "Client library", None),
+    _tag(draft_client_doc, "internal", "Client library", None),  # a draft publishes nothing
     _tag(read_tracker, "read", "Event tracker", None),
     _tag(update_tracker, "write", "Event tracker", None),
     _tag(tracker_digest, "read", "Event tracker", None),

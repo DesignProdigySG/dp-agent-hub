@@ -123,6 +123,8 @@ class Settings(BaseSettings):
 
     # Web search for agents that research prospects (the web_search tool)
     brave_api_key: str = ""
+    # Optional page reader (Jina Reader) for pages built with JavaScript (fetch_page fallback)
+    reader_api_key: str = ""
 
     # DP's quotation and invoicing app (its /api/agent endpoints), for the AP/AR agent
     invoicing_api_url: str = ""

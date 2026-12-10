@@ -61,6 +61,9 @@ def items(task_id: str | None, calls: list[dict[str, Any]]) -> list[dict[str, An
         if tool == "plan_fixes":  # a round of fixes: the steps, each for its agent
             out.append(_fix_plan(args.get("steps") or []))
             continue
+        if tool == "save_client_doc":  # the document itself, to read before approving
+            out.append(_library_item(task_id, args))
+            continue
         kind = _kind(tool)
         oid = str(args.get("id") or args.get("list_id") or "")
         design = by_marketo.get((kind, oid)) if kind else None
@@ -87,6 +90,30 @@ def _fix_plan(steps: list[dict[str, Any]]) -> dict[str, Any]:
     return {"verb": "Plan", "kind": "plan", "label": "Fix round",
             "id": None, "name": f"{len(listed)} step(s)", "subject": "", "url": None,
             "design_id": None, "steps": listed}
+
+
+PREVIEW_CHARS = 100_000  # of a library document shown in the approval
+
+
+def _library_item(task_id: str | None, args: dict[str, Any]) -> dict[str, Any]:
+    """A client library save: its title, whether it replaces a document, and its text (the
+    content sent, or the task's draft when the agent saves the draft)."""
+    from app import client_library
+
+    try:
+        title = client_library.title_for(args.get("client") or "", args.get("kind") or "",
+                                         args.get("subject") or "")
+    except client_library.LibraryError as e:
+        title = f"(won't save: {e})"
+    text = (args.get("content") or "").strip() or client_library.draft_text(task_id)
+    replaces = any(d.title.lower() == title.lower()
+                   for d in client_library.client_docs(args.get("client") or ""))
+    return {"verb": "Replace" if replaces else "Save", "kind": "library",
+            "label": "Client library document", "id": None, "name": title, "subject": "",
+            "url": None, "design_id": None,
+            "text": text[:PREVIEW_CHARS] + ("\n\n… (preview cut short)"
+                                            if len(text) > PREVIEW_CHARS else "")
+            or "(empty: nothing will be saved)"}
 
 
 GET_BY_ID = {"email": "asset_get_email_by_id", "landing_page": "asset_get_landing_page_by_id",
@@ -157,4 +184,5 @@ def summary(agent_name: str, its: list[dict[str, Any]]) -> str:
     what = [f"the {i['label'].lower()} “{i['name']}”" if i["name"] else
             f"{i['label'].lower()} {i['id']}" if i["id"] else i["label"].lower() for i in its]
     shown = ", ".join(what[:6]) + (f" and {len(what) - 6} more" if len(what) > 6 else "")
-    return f"{agent_name} wants to {' / '.join(verbs)} in Marketo: {shown}."
+    where = " in Marketo" if any(i["kind"] in links.LABELS for i in its) else ""
+    return f"{agent_name} wants to {' / '.join(verbs)}{where}: {shown}."
