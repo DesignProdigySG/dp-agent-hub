@@ -273,6 +273,15 @@ docker compose up -d --build
 
 Database changes apply automatically on start-up.
 
+When an update improves a sample agent's instructions, installing the preset again leaves the
+agent as it is. To bring it up to date, use `--update`. This replaces the instructions and
+title, and adds new tools while keeping any you added. The previous instructions are saved in
+the audit log:
+
+```bash
+docker compose exec backend python -m app.presets ap_ar --update
+```
+
 ## 10. Letting other apps start agents (triggers, optional)
 
 A **trigger** lets another app start an agent by calling the hub, for example your invoicing app

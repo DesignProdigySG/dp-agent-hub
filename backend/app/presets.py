@@ -654,13 +654,45 @@ async def _add_on(name: str, preset: Preset) -> str:
     return agent_id
 
 
+def update(name: str) -> tuple[str, str]:
+    """Bring an installed preset agent up to date with the preset: its title, instructions
+    and max steps are replaced; the preset's tools are added (tools a person added are kept).
+    Name, look, autonomy, Enabled and templates are left alone. The previous values go in the
+    audit log first, so an edit made by hand can be copied back. Returns (agent id,
+    "updated" | "unchanged" | "missing")."""
+    preset = PRESETS[name]
+    agent_id = preset.agent["id"]
+    d = registry.get(agent_id)
+    if preset.addon or preset.workflow:
+        raise SystemExit(f"--update is for ordinary agent presets, not {name}")
+    if d is None:
+        return agent_id, "missing"
+    new = {"title": preset.agent.get("title", d.title),
+           "instructions": preset.agent.get("instructions", d.instructions),
+           "tools": list(dict.fromkeys([*d.tools, *preset.tools])),
+           "max_steps": max(d.max_steps, preset.agent.get("max_steps", d.max_steps))}
+    changes = {k: v for k, v in new.items() if getattr(d, k) != v}
+    if not changes:
+        return agent_id, "unchanged"
+    audit("agent_updated", f"{d.name}: updated from preset {name} ({', '.join(changes)}); "
+          "previous values are in this entry", agent_id=agent_id,
+          data={"previous": {k: getattr(d, k) for k in changes}})
+    registry.update(agent_id, changes, None)
+    return agent_id, "updated"
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 1 or argv[0] not in PRESETS:
-        print(f"usage: python -m app.presets {{{','.join(PRESETS)}}}")
+    flags = [a for a in argv if a.startswith("--")]
+    names = [a for a in argv if not a.startswith("--")]
+    if len(names) != 1 or names[0] not in PRESETS or set(flags) - {"--update"}:
+        print(f"usage: python -m app.presets {{{','.join(PRESETS)}}} [--update]")
         return 2
     init_db()
     get_store().load()  # UI settings, e.g. the embedding model for the knowledge doc
-    agent_id, outcome = asyncio.run(install(argv[0]))
+    if flags:
+        agent_id, outcome = update(names[0])
+    else:
+        agent_id, outcome = asyncio.run(install(names[0]))
     print(f"{outcome}: {agent_id}")
     return 0
 

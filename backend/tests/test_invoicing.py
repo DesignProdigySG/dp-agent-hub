@@ -141,3 +141,25 @@ def test_pools_are_read_per_client(connected):
 def test_the_events_page_says_when_the_app_isnt_connected(client):
     assert "Settings > Invoicing app" in client.get("/api/tracker/clients?q=acme").json()["error"]
     assert "error" in client.get("/api/tracker/pools?client_id=c1").json()
+
+
+def test_update_refreshes_an_installed_preset_and_keeps_added_tools(client):
+    from sqlmodel import select
+
+    from app import presets
+    from app.agents import registry
+    from app.db import AuditEntry, session
+
+    assert presets.update("ap_ar") == ("ap_ar", "missing")
+    asyncio.run(presets.install("ap_ar"))
+    registry.update("ap_ar", {"instructions": "old text", "tools": ["invoicing_find_client",
+                                                                    "web_search"]}, None)
+    assert asyncio.run(presets.install("ap_ar"))[1] == "unchanged"  # install never overwrites
+    assert presets.update("ap_ar") == ("ap_ar", "updated")
+    agent = registry.get("ap_ar")
+    assert agent.instructions == presets.PRESETS["ap_ar"].agent["instructions"]
+    assert "web_search" in agent.tools and "invoicing_quote_from_email" in agent.tools
+    with session() as s:
+        entry = s.exec(select(AuditEntry).where(AuditEntry.kind == "agent_updated")).all()[-1]
+    assert entry.data["previous"]["instructions"] == "old text"
+    assert presets.update("ap_ar") == ("ap_ar", "unchanged")
