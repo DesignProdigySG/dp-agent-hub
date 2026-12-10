@@ -180,8 +180,56 @@ for p in data_doctor data_health_scan designer lead_finder icp_finder \
 done
 ```
 
-Agents you made on your laptop don't move across. The server starts fresh, so install or recreate
-them here.
+If you already use the hub on a laptop, skip the sample agents and move everything across
+instead (next section).
+
+### Moving a laptop hub to the server (optional)
+
+This copies the laptop's whole hub into the server's empty database. That includes agents,
+skills, the client library, tasks and their results, events, vendors, settings (API keys
+included), the admin password and history. It is a one-off move: afterwards, use only the
+server. If you'd rather start fresh, skip this.
+
+What doesn't come across:
+- Agents' learned memories, if any.
+- Runs waiting for approval. Approve or reject them on the laptop first.
+- Proof files uploaded on the laptop. Copy the laptop's `backend/data/proof` folder into the
+  server's `/data/proof` if there are any.
+
+1. **On the laptop:**
+   - Make sure the server will run the same code: commit and push, then on the server
+     `git pull` and `docker compose build backend`.
+   - Stop the hub so nothing changes mid-copy.
+   - Send the database to the server:
+
+     ```bash
+     scp backend/data/hub.db you@your-server:/tmp/laptop-hub.db
+     ```
+
+2. **The encryption key.** Saved API keys are encrypted with the laptop's key, so the server
+   must use the same one. In the server's `/opt/marketo-agent-hub/.env`, set
+   `HUB_SECRET_KEY=` to the contents of the laptop's `backend/data/secret.key` (one line, 44
+   characters). Copy it yourself, for example over `scp`. Don't paste it into chat or email.
+3. **Copy, on the server** (the hub must not be running):
+
+   ```bash
+   cd /opt/marketo-agent-hub
+   docker compose stop backend
+   docker compose up -d postgres
+   docker compose run --rm -v /tmp/laptop-hub.db:/import/hub.db:ro backend \
+     python -m app.migrate_sqlite /import/hub.db
+   ```
+
+   It sets up the tables, copies everything in one go (if anything fails, nothing is
+   written), checks the row counts, and checks that the saved API keys open with this
+   server's `HUB_SECRET_KEY`. It refuses to run if the server's database already holds data.
+   If that data is only from trying the empty hub, add `--wipe` to empty it first.
+4. **Start and check:**
+   - Run `docker compose up -d`, then sign in with the laptop's admin password (it comes
+     across too).
+   - Check that Settings shows your keys as set, and that your agents, events and client
+     library are there.
+   - Delete the copy: `rm /tmp/laptop-hub.db`.
 
 ## 8. Backups
 

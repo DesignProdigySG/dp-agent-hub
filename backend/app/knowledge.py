@@ -113,7 +113,8 @@ def ensure_vector() -> bool:
                               "add column if not exists embedding_vec vector"))
             conn.execute(text("update knowledge_chunk set embedding_vec = "
                               "cast(embedding::text as vector) "
-                              "where embedding is not null and embedding_vec is null"))
+                              "where jsonb_typeof(embedding) = 'array' "
+                              "and embedding_vec is null"))
     except Exception:
         log.exception("could not enable pgvector; falling back to in-app similarity")
         return False
