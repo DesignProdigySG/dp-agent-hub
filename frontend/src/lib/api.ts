@@ -396,6 +396,50 @@ export interface Trigger extends TriggerIn {
   secret?: string
 }
 
+export interface EmailChannelIn {
+  address: string
+  name: string
+  agent_id: string
+  priority: number
+  enabled: boolean
+  max_per_hour: number
+  instructions: string
+}
+
+/** A Google Group address whose email goes to one agent first. */
+export interface EmailChannel extends EmailChannelIn {
+  id: string
+  label: string
+  tasks_last_hour: number
+  last_note: string
+  start_at: string
+}
+
+export interface EmailLogItem {
+  id: string
+  thread_id: string
+  channel_id: string | null
+  sender: string
+  subject: string
+  received_at: string | null
+  outcome: 'task' | 'context' | 'skipped' | 'waiting'
+  note: string
+  task_id: string | null
+  attachments: number
+  created_at: string
+}
+
+export interface EmailStatus {
+  configured: boolean
+  connected: boolean
+  address: string
+  last_checked_at: string | null
+  last_error: string
+  redirect_uri: string
+  channels: EmailChannel[]
+  recent: EmailLogItem[]
+}
+
 // --- event tracker ---
 
 export type PlanStatus = 'locked' | 'estimate' | 'open'
@@ -756,6 +800,13 @@ export const api = {
   deleteTrigger: (id: string) => request<void>('DELETE', `/triggers/${id}`),
   newTriggerSecret: (id: string) => request<Trigger>('POST', `/triggers/${id}/secret`),
   testTrigger: (id: string, sample: unknown) => request<{ task_id: string }>('POST', `/triggers/${id}/test`, sample),
+  email: () => request<EmailStatus>('GET', '/email'),
+  createEmailChannel: (body: EmailChannelIn) => request<EmailChannel>('POST', '/email/channels', body),
+  updateEmailChannel: (id: string, body: EmailChannelIn) => request<EmailChannel>('PUT', `/email/channels/${id}`, body),
+  deleteEmailChannel: (id: string) => request<void>('DELETE', `/email/channels/${id}`),
+  checkEmail: () => request<{ connected: boolean; checked?: number; error?: string; busy?: boolean; tasks: string[] }>('POST', '/email/check'),
+  connectEmail: () => request<{ url: string }>('POST', '/email/connect'),
+  disconnectEmail: () => request<{ connected: boolean }>('POST', '/email/disconnect'),
   trackerEvents: () => request<TrackerEvent[]>('GET', '/tracker/events'),
   trackerEvent: (id: string) => request<TrackerSnapshot>('GET', `/tracker/events/${id}`),
   createTrackerEvent: (body: TrackerEventIn) => request<TrackerEvent>('POST', '/tracker/events', body),

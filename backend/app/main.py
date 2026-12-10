@@ -22,6 +22,7 @@ from app.routes import (
     config,
     data_health,
     design,
+    email,
     insights,
     scene,
     schedules,
@@ -123,7 +124,8 @@ for router in (api.public, api.viewer, api.admin, agents.viewer, agents.admin, a
                approval_links.router, schedules.viewer, schedules.admin, triggers.public,
                triggers.viewer, triggers.admin, tracker.viewer, tracker.admin,
                data_health.viewer,
-               design.viewer, design.admin, attachments.viewer, attachments.admin):
+               design.viewer, design.admin, attachments.viewer, attachments.admin,
+               email.viewer, email.admin):
     app.include_router(router, prefix="/api")
 
 

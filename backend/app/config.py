@@ -130,6 +130,12 @@ class Settings(BaseSettings):
     invoicing_api_url: str = ""
     invoicing_api_key: str = ""
 
+    # Email channels: the hub's own Gmail mailbox (app/gmail.py, app/email_intake.py)
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    gmail_refresh_token: str = ""  # set by "Connect Google"; clearing it disconnects
+    email_check_minutes: int = 2
+
     # Paid verification used by the Data Doctor's skills (only when the skill is attached)
     zerobounce_api_key: str = ""
     twilio_account_sid: str = ""
@@ -149,6 +155,13 @@ class Settings(BaseSettings):
                 "Munchkin ID should look like 123-ABC-456 (Admin > Munchkin), "
                 "not a client ID or URL"
             )
+        return v
+
+    @field_validator("email_check_minutes")
+    @classmethod
+    def _check_email_minutes(cls, v: int) -> int:
+        if not 1 <= v <= 60:
+            raise ValueError("use 1 to 60 minutes")
         return v
 
     @field_validator("hub_public_url")

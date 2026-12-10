@@ -62,6 +62,10 @@ GROUPS: list[tuple[str, str, str]] = [
     ("invoicing", "Invoicing app",
      "Lets the AP/AR agent read quotes and invoices in DP's quotation and invoicing app, and "
      "(with approval) turn a quote into a draft invoice or push a draft to Xero."),
+    ("mailbox", "Email channels (Gmail)",
+     "The hub's own Gmail mailbox (e.g. agents@), a member of each channel's Google Group. "
+     "Add the channels and press Connect Google on the board's Email panel; "
+     "docs/email-channels.md has the Google setup."),
     ("verification", "Email & phone verification",
      "Paid checks the Data Doctor runs when its ZeroBounce / Twilio skills are attached. "
      "Results are cached, so a value is never paid for twice."),
@@ -162,6 +166,14 @@ FIELDS: list[FieldSpec] = [
               placeholder="https://dp-quotation-invoicing.vercel.app"),
     FieldSpec("invoicing_api_key", "invoicing", "Agent API key", "secret",
               "The same value as AGENT_API_KEY in the app's Vercel environment variables."),
+    FieldSpec("google_client_id", "mailbox", "Google OAuth client ID",
+              help="Google Cloud > APIs & Services > Credentials: an OAuth client of type "
+                   "Web application, in an Internal app.",
+              placeholder="1234-abc.apps.googleusercontent.com"),
+    FieldSpec("google_client_secret", "mailbox", "Google OAuth client secret", "secret"),
+    FieldSpec("gmail_refresh_token", "mailbox", "Mailbox sign-in", "secret",
+              "Set by Connect Google (signed in as the hub's mailbox). Clear it to disconnect."),
+    FieldSpec("email_check_minutes", "mailbox", "Check for new email every (minutes)", "number"),
     FieldSpec("zerobounce_api_key", "verification", "ZeroBounce API key", "secret",
               "zerobounce.net > API. About USD 0.008 per email; only emails that pass the free "
               "checks are sent."),

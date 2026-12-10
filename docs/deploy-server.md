@@ -231,6 +231,11 @@ What doesn't come across:
      library are there.
    - Delete the copy: `rm /tmp/laptop-hub.db`.
 
+### Email channels (optional)
+
+To have agents read email sent to Google Groups such as events@ and accounts@, follow
+[email-channels.md](email-channels.md) once the hub is reachable at its address.
+
 ## 8. Backups
 
 The database holds your agents, tasks and history. Back it up daily:

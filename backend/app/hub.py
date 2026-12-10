@@ -9,8 +9,19 @@ from langgraph.types import Command
 from sqlalchemy import func
 from sqlmodel import select
 
-from app import attachments, handoff, messages, notify, reporting, review, schedules
+from app import (
+    attachments,
+    email_intake,
+    gmail,
+    handoff,
+    messages,
+    notify,
+    reporting,
+    review,
+    schedules,
+)
 from app.agents import custom, registry
+from app.config import get_settings
 from app.db import AgentRun, Approval, Skill, Task, WorkflowLog, audit, session
 from app.deps import Deps
 from app.events.schema import (
@@ -102,7 +113,8 @@ class Hub:
 
     def start_loops(self) -> None:
         self._loops = [asyncio.create_task(self._scheduler()),
-                       asyncio.create_task(self._governor_ticker())]
+                       asyncio.create_task(self._governor_ticker()),
+                       asyncio.create_task(self._email_loop())]
 
     async def stop(self) -> None:
         for t in [*self._loops, *self._jobs]:
@@ -119,6 +131,24 @@ class Hub:
             except Exception:
                 log.exception("scheduler tick failed")
             await asyncio.sleep(2)
+
+    async def _email_loop(self) -> None:
+        """Check the email channels' mailbox every few minutes (Settings > Email channels)."""
+        while True:
+            try:
+                await self.check_email()
+            except Exception:
+                log.exception("email check failed")
+            await asyncio.sleep(max(1, get_settings().email_check_minutes) * 60)
+
+    async def check_email(self) -> dict[str, Any]:
+        """Read new email now; each task it starts shows on the board straight away."""
+        if not gmail.connected():
+            return {"connected": False, "tasks": []}
+        result = await asyncio.to_thread(email_intake.check)
+        for task in result.get("tasks", []):
+            await self.deps.bus.broadcast(TaskUpdatedMsg(task=task.out()))
+        return result
 
     async def _governor_ticker(self) -> None:
         while True:

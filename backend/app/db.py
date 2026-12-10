@@ -407,6 +407,81 @@ class Trigger(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
 
 
+# --- Email channels (app/email_intake.py) -----------------------------------------------------
+
+
+class EmailMailbox(SQLModel, table=True):
+    """The hub's one Gmail mailbox (a single row, id "main"): where checking got to."""
+
+    __tablename__ = "email_mailbox"
+
+    id: str = Field(default="main", primary_key=True)
+    address: str = ""  # e.g. agents@dp.sg, from Google once connected
+    history_id: str = ""  # Gmail history checked up to
+    labels: dict[str, Any] = json_col()  # label name -> Gmail label id
+    last_checked_at: datetime | None = Field(default=None, sa_type=TZ)
+    last_error: str = ""
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+
+
+class EmailChannel(SQLModel, table=True):
+    """A Google Group address (e.g. events@) whose email goes to one agent first."""
+
+    __tablename__ = "email_channel"
+
+    id: str = Field(default_factory=lambda: new_id("ech"), primary_key=True)
+    address: str = Field(index=True, unique=True)  # lower case
+    name: str  # e.g. "Events"; also the Gmail label Hub/<name>
+    agent_id: str = Field(index=True)
+    priority: int = 0  # lower is first when one email goes to several channels
+    enabled: bool = True
+    max_per_hour: int = 20
+    instructions: str = Field(default="", sa_type=Text)  # added to every task from this channel
+    start_at: datetime = Field(default_factory=utcnow, sa_type=TZ)  # older mail is left alone
+    fired: list[str] = json_list_col()  # ISO times of tasks made in the last hour
+    last_note: str = ""
+    created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+
+
+class EmailThread(SQLModel, table=True):
+    """A Gmail conversation the hub has picked up: who owns it and what's happened in it."""
+
+    __tablename__ = "email_thread"
+
+    id: str = Field(primary_key=True)  # Gmail thread id
+    channel_id: str = Field(index=True)
+    agent_id: str
+    subject: str = ""
+    event_id: str = ""  # the tracker event, once a tracker update from the thread is approved
+    task_ids: list[str] = json_list_col()
+    notes: list[dict[str, Any]] = json_list_col()  # colleagues' replies: {at, from, text}
+    reply_to: str = ""  # who a reply goes to: the last outside sender
+    last_rfc_id: str = ""  # Message-ID of the last message, for In-Reply-To
+    references: str = Field(default="", sa_type=Text)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+
+
+class EmailMessage(SQLModel, table=True):
+    """One email the hub has looked at, so nothing is handled twice, and what became of it."""
+
+    __tablename__ = "email_message"
+
+    id: str = Field(primary_key=True)  # Gmail message id
+    thread_id: str = Field(index=True)
+    rfc_id: str = Field(default="", index=True)  # Message-ID header
+    channel_id: str | None = None
+    sender: str = ""
+    subject: str = ""
+    received_at: datetime | None = Field(default=None, sa_type=TZ)
+    outcome: str = Field(default="task", index=True)  # task | context | skipped | waiting
+    note: str = ""  # e.g. why it was skipped
+    task_id: str | None = None
+    attachments: list[dict[str, Any]] = json_list_col()  # {filename, mime, size, attachment_id}
+    created_at: datetime = Field(default_factory=utcnow, sa_type=TZ, index=True)
+
+
 # --- Event tracker (app/tracker.py) -----------------------------------------------------------
 
 

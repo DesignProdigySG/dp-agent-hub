@@ -336,6 +336,73 @@ async def invoicing_push_to_xero(invoice_id: str) -> dict:
     return await _invoicing(invoicing.push_to_xero, invoice_id)
 
 
+QUOTE_FILE_TYPES = {"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"}
+QUOTE_FILE_BYTES = 4 * 1024 * 1024  # all files together, under the app host's request limit
+
+
+def _quote_email_payload(task_id: str) -> dict:
+    """The task's email, re-read from Gmail with its PDFs and images, for the app."""
+    import base64
+
+    from app import email_intake, gmail
+
+    m, _ = email_intake.message_for_task(task_id)
+    if m is None:
+        return {"error": "This task didn't come from an email. Ask for the quote request to be "
+                         "sent to the accounts channel."}
+    try:
+        with gmail.Gmail() as gm:
+            p = gmail.parse(gm.message(m.id))
+            files, total, left_out = [], 0, []
+            for a in p.attachments:
+                if a["mime"] not in QUOTE_FILE_TYPES or total + a["size"] > QUOTE_FILE_BYTES:
+                    left_out.append(a["filename"])
+                    continue
+                data = gm.attachment(p.id, a["attachment_id"])
+                total += len(data)
+                files.append({"filename": a["filename"], "mime": a["mime"],
+                              "data_base64": base64.b64encode(data).decode()})
+    except gmail.GmailError as e:
+        return {"error": str(e)}
+    return {"payload": {"subject": p.subject, "from": m.sender, "body": p.body[:50_000],
+                        "received_at": p.received_at.isoformat() if p.received_at else None,
+                        "hub_ref": f"gmail:{p.id}", "attachments": files},
+            "left_out": left_out}
+
+
+@tool
+async def invoicing_quote_from_email(runtime: ToolRuntime) -> dict:
+    """Hand THIS task's email (a client asking for a quote) to the invoicing app, which
+    matches the client, reads the request and any PDFs or images, and creates DRAFT quotes
+    (or puts it in its unmatched queue for a person). A person approves first. Takes no
+    arguments: it always sends the email this task came from, so it can't make up a request.
+    The same email never makes quotes twice."""
+    built = await asyncio.to_thread(_quote_email_payload, runtime.state.get("task_id") or "")
+    if "error" in built:
+        return built
+    out = await _invoicing(invoicing.quote_from_email, built["payload"])
+    if built["left_out"] and "error" not in out:
+        out["not_sent"] = ("Attachments not sent (not a PDF or image, or over 4 MB in total): "
+                           + ", ".join(built["left_out"]))
+    return out
+
+
+@tool
+async def email_draft_reply(body: str, runtime: ToolRuntime, cc: str = "") -> dict:
+    """Reply to the email this task came from. A person approves (and may edit) the text;
+    then it's saved as a Gmail DRAFT in the same thread, from the channel's address (e.g.
+    events@), for someone at DP to check and send. Nothing is sent by the hub. body: the
+    reply as plain text, signed off as the DP team (no agent name). cc: optional, addresses
+    separated by commas. Only promise what the brief or the tracker says."""
+    from app import email_intake
+
+    try:
+        return await asyncio.to_thread(email_intake.draft_reply,
+                                       runtime.state.get("task_id") or "", body, cc)
+    except email_intake.ReplyError as e:
+        return {"error": str(e)}
+
+
 DEFAULT_LEAD_FIELDS = ["id", "email", "firstName", "lastName", "company", "title"]
 
 
@@ -530,6 +597,9 @@ HUB_TOOLS: list[BaseTool] = [
     _tag(invoicing_refresh_from_xero, "read", "Invoicing app", None),
     _tag(invoicing_invoice_from_quote, "write", "Invoicing app", None),
     _tag(invoicing_push_to_xero, "write", "Invoicing app", None),
+    _tag(invoicing_quote_from_email, "write", "Invoicing app", None),
+    # a draft in the hub's mailbox; a person sends it from Gmail
+    _tag(email_draft_reply, "write", "Email", None),
     _tag(rest_get_leads, "read", "Marketo REST", Zone.DATABASE),
     _tag(rest_update_leads, "write", "Marketo REST", Zone.DATABASE),
     _tag(rest_add_leads_to_list, "write", "Marketo REST", Zone.CAMPAIGNS),

@@ -21,7 +21,7 @@ Event agents (the event tracker on the Events page):
     python -m app.presets event_producer     # emails in -> one tracker update + draft replies
     python -m app.presets vendor_researcher  # a brief -> 3-5 vendor options, back to the Producer
     python -m app.presets daily_reviewer     # each morning -> a digest (read-only)
-    python -m app.presets ap_ar              # quote -> draft client invoice -> Xero draft
+    python -m app.presets ap_ar              # money mail: quotes, invoices, payments, bills
 
 Positioning (DP's Adaptive Market Terrain Playbook: McHarg layers, phases, plays, TAM/SAM/SOM):
 
@@ -390,7 +390,7 @@ EVENT_PRODUCER = Preset(
                 "---\n"),
         )],
     },
-    tools=["read_tracker", "update_tracker", "find_vendors", "hand_off"],
+    tools=["read_tracker", "update_tracker", "find_vendors", "email_draft_reply", "hand_off"],
 )
 
 VENDOR_RESEARCHER = Preset(
@@ -442,7 +442,7 @@ AP_AR = Preset(
     agent={
         "id": "ap_ar",
         "name": "AP/AR",
-        "title": "Client invoices from quotes, through the invoicing app's fixed flows",
+        "title": "DP's money mail: quote requests, invoices, payments and vendor bills",
         "color": "#2a9d8f",
         "character": "the-auditor",
         "home_zone": Zone.DATABASE,
@@ -463,10 +463,11 @@ AP_AR = Preset(
             ),
         ],
     },
-    # money tools only: no tracker, no email, no web. Two writes, each approved.
+    # money tools, the tracker read-only and reply drafts; no web. Every write is approved.
     tools=["invoicing_find_client", "invoicing_list_quotes", "invoicing_get_quote",
            "invoicing_list_invoices", "invoicing_get_invoice", "invoicing_refresh_from_xero",
-           "invoicing_invoice_from_quote", "invoicing_push_to_xero", "hand_off"],
+           "invoicing_quote_from_email", "invoicing_invoice_from_quote",
+           "invoicing_push_to_xero", "read_tracker", "email_draft_reply", "hand_off"],
 )
 
 TERRAIN_DOCS = [{"title": "Adaptive Market Terrain Playbook",

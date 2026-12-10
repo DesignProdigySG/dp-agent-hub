@@ -93,18 +93,19 @@ def test_the_tools_report_errors_instead_of_raising(env):
     assert "Invoicing app" in out["error"]
 
 
-def test_reads_run_freely_and_the_two_writes_need_approval():
+def test_reads_run_freely_and_the_three_writes_need_approval():
     from app.agents.tools import HUB_TOOLS, needs_approval, risk_of
 
     risk = {t.name: risk_of(t) for t in HUB_TOOLS if t.name.startswith("invoicing_")}
     writes = {n for n, r in risk.items() if r != "read"}
-    assert writes == {"invoicing_invoice_from_quote", "invoicing_push_to_xero"}
+    assert writes == {"invoicing_invoice_from_quote", "invoicing_push_to_xero",
+                      "invoicing_quote_from_email"}
     assert all(r == "write" and needs_approval(r, "approve_writes")
                for n, r in risk.items() if n in writes)
-    assert len(risk) == 8
+    assert len(risk) == 9
 
 
-def test_the_ap_ar_preset_has_money_tools_only(client):
+def test_the_ap_ar_preset_reads_but_never_writes_the_tracker_or_sends(client):
     from app import presets
     from app.agents import registry
     from app.agents.tools import HUB_TOOLS, risk_of
@@ -112,12 +113,13 @@ def test_the_ap_ar_preset_has_money_tools_only(client):
     assert asyncio.run(presets.install("ap_ar")) == ("ap_ar", "created")
     agent = registry.get("ap_ar")
     assert set(agent.tools) <= {t.name for t in HUB_TOOLS}
-    # no tracker, no email, no web: the spec keeps money tools apart
-    assert not any(t.endswith("tracker") or t.startswith(("web_", "fetch_", "send_"))
-                   for t in agent.tools)
+    # reads the tracker, drafts replies; never writes the tracker, sends, or goes on the web
+    assert "read_tracker" in agent.tools and "update_tracker" not in agent.tools
+    assert not any(t.startswith(("web_", "fetch_", "send_")) for t in agent.tools)
     risk = {t.name: risk_of(t) for t in HUB_TOOLS}
     assert sorted(t for t in agent.tools if risk[t] != "read") == [
-        "hand_off", "invoicing_invoice_from_quote", "invoicing_push_to_xero"]
+        "email_draft_reply", "hand_off", "invoicing_invoice_from_quote",
+        "invoicing_push_to_xero", "invoicing_quote_from_email"]
     assert "no flow" in agent.instructions.lower()
 
 
