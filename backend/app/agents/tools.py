@@ -373,10 +373,11 @@ def _quote_email_payload(task_id: str) -> dict:
 @tool
 async def invoicing_quote_from_email(runtime: ToolRuntime) -> dict:
     """Hand THIS task's email (a client asking for a quote) to the invoicing app, which
-    matches the client, reads the request and any PDFs or images, and creates DRAFT quotes
-    (or puts it in its unmatched queue for a person). A person approves first. Takes no
+    matches the client, reads each request in it (and any PDFs or images) and adds them to
+    its quote review inbox with a suggested client, posting each to Slack. A person then
+    prices and creates the quote in the app. A person approves this call first. Takes no
     arguments: it always sends the email this task came from, so it can't make up a request.
-    The same email never makes quotes twice."""
+    Sending the same email again returns what the first call made (duplicate: true)."""
     built = await asyncio.to_thread(_quote_email_payload, runtime.state.get("task_id") or "")
     if "error" in built:
         return built

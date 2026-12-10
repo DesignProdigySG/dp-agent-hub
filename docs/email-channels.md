@@ -104,8 +104,9 @@ reach the hub itself.
   - drafts the reply;
   - hands money matters to AP/AR and supplier searches to the Vendor Researcher.
 - **AP/AR (accounts@):**
-  - quote requests go to the invoicing app, which makes draft quotes. This needs the app's
-    `quotes/from-email` endpoint;
+  - quote requests go to the invoicing app's review inbox, with a suggested client and a Slack
+    message, the same as from the app's own Gmail watcher. A person prices and creates the
+    quote there. This needs the app's `quotes/from-email` endpoint (Decision 37);
   - POs and accepted quotes become draft invoices;
   - payment questions are checked against Xero, and chasers get a draft reply;
   - vendor bills are summarised and passed to the Event Producer to log.
