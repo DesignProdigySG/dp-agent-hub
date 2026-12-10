@@ -390,7 +390,7 @@ EVENT_PRODUCER = Preset(
                 "---\n"),
         )],
     },
-    tools=["read_tracker", "update_tracker", "hand_off"],
+    tools=["read_tracker", "update_tracker", "find_vendors", "hand_off"],
 )
 
 VENDOR_RESEARCHER = Preset(
@@ -414,8 +414,9 @@ VENDOR_RESEARCHER = Preset(
                 "Must have / rule out: <anything>"),
         )],
     },
-    # no tracker, no email: it researches and hands its shortlist back for approval
-    tools=["web_search", "fetch_page", "hand_off"],
+    # no tracker writes, no email: it reads the vendor database, researches and hands its
+    # shortlist back for approval
+    tools=["find_vendors", "web_search", "fetch_page", "hand_off"],
 )
 
 DAILY_REVIEWER = Preset(

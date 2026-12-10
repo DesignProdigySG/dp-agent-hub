@@ -352,3 +352,58 @@ def test_old_guests_and_finance_lines_move_onto_the_event(db):
     assert {(p["area"], p["field"]) for p in snap["plan"]} == {("Other", "deposit"),
                                                                ("AV", "screen")}
     assert snap["changes"][0]["source"] == "upgrade"
+
+
+def test_tiles_get_their_numbers_and_events_their_client_pool_and_end_date(db):
+    from app import tracker
+
+    tracker.create_event(tracker.EventIn(
+        id="gala", name="Gala", client="Equinix", client_id="cl_1", pool_id="pool_9",
+        pool_name="FY27 MDF", event_date="2027-03-14", end_date="2027-03-15"))
+    tracker.apply("gala", source="Quote", plan=[
+        {"area": "AV", "field": "screen", "value": "4m", "status": "locked",
+         "supplier_cost": 1000, "client_cost": 1500},
+        {"area": "Venue", "field": "room", "value": "Ballroom", "status": "estimate"}],
+        open_new=[{"what": "Floor plan", "due_date": "2027-01-01"}])
+    [tile] = tracker.list_events(today=date(2027, 2, 1))
+    assert (tile["client_id"], tile["pool_name"], tile["end_date"]) == (
+        "cl_1", "FY27 MDF", "2027-03-15")
+    assert (tile["lines"], tile["locked"], tile["locked_without_proof"]) == (2, 1, 1)
+    assert tile["totals"]["margin"] == 500 and (tile["open_items"], tile["overdue"]) == (1, 1)
+
+    with pytest.raises(tracker.TrackerError, match="before the event date"):
+        tracker.update_event("gala", tracker.EventIn(id="gala", name="Gala",
+                                                     end_date="2027-03-01"))
+    with pytest.raises(tracker.TrackerError, match="event date before"):
+        tracker.create_event(tracker.EventIn(id="xy", name="X", end_date="2027-03-01"))
+    out = tracker.update_event("gala", tracker.EventIn(id="gala", name="Gala",
+                                                       pool_name="FY27 MDF – APAC"))
+    assert out["pool_name"] == "FY27 MDF – APAC"
+    assert "Event / funding" in tracker.snapshot("gala")["changes"][0]["summary"]
+
+
+def test_the_calendar_shows_event_days_and_due_dates_in_range(db, client):
+    from app import tracker
+
+    tracker.create_event(tracker.EventIn(id="gala", name="Gala", event_date="2027-03-14",
+                                         end_date="2027-03-16"))
+    tracker.create_event(tracker.EventIn(id="later", name="Later", event_date="2027-06-01"))
+    tracker.create_event(tracker.EventIn(id="undated", name="Undated"))
+    tracker.apply("gala", source="x", open_new=[
+        {"what": "Floor plan", "due_date": "2027-03-01"},
+        {"what": "Old", "due_date": "2027-01-01"}])
+    cal = tracker.calendar(date(2027, 3, 15), date(2027, 3, 31), today=date(2027, 3, 20))
+    assert [e["id"] for e in cal["events"]] == ["gala"]  # still running on the 15th
+    assert cal["events"][0]["end_date"] == "2027-03-16"
+    assert cal["due"] == []
+    cal = tracker.calendar(date(2027, 2, 1), date(2027, 3, 31), today=date(2027, 3, 20))
+    assert [d["what"] for d in cal["due"]] == ["Floor plan"] and cal["due"][0]["overdue"]
+    assert cal["due"][0]["event_name"] == "Gala"
+    with pytest.raises(tracker.TrackerError):
+        tracker.calendar(date(2027, 3, 1), date(2027, 2, 1))
+    with pytest.raises(tracker.TrackerError):
+        tracker.calendar(date(2027, 1, 1), date(2029, 1, 1))
+
+    r = client.get("/api/tracker/calendar?from=2027-06-01&to=2027-06-30")
+    assert r.status_code == 200 and [e["id"] for e in r.json()["events"]] == ["later"]
+    assert client.get("/api/tracker/calendar?from=2027-06-30&to=2027-06-01").status_code == 422

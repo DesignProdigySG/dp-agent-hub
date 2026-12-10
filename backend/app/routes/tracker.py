@@ -3,13 +3,14 @@
 Hand edits go through `tracker.apply` with source "manual", so they're in the change log too.
 """
 
-from typing import Any
+from datetime import date
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from app import tracker, tracker_proof
+from app import invoicing, tracker, tracker_proof, vendors
 from app.security import require_admin, require_viewer
 
 viewer = APIRouter(dependencies=[Depends(require_viewer)])
@@ -63,6 +64,67 @@ def manual_update(event_id: str, body: ManualUpdate) -> dict[str, Any]:
 @admin.delete("/tracker/events/{event_id}/plan/{item_id}", status_code=204)
 def remove_plan_item(event_id: str, item_id: str) -> None:
     _run(tracker.remove_plan_item, event_id, item_id)
+
+
+@viewer.get("/tracker/calendar")
+def calendar(start: Annotated[date, Query(alias="from")],
+             end: Annotated[date, Query(alias="to")]) -> dict[str, Any]:
+    """Events on their days and open items on their due dates, for the Calendar."""
+    return _run(tracker.calendar, start, end)
+
+
+# --- the invoicing app: clients and their budget pools (read-only) ---------------------------
+
+
+async def _invoicing(fn, *args) -> dict[str, Any]:
+    try:
+        return await fn(*args)
+    except invoicing.InvoicingError as e:  # e.g. not connected: the page says so
+        return {"error": str(e)}
+
+
+@viewer.get("/tracker/clients")
+async def invoicing_clients(q: str = "") -> dict[str, Any]:
+    return await _invoicing(invoicing.find_clients, q)
+
+
+@viewer.get("/tracker/pools")
+async def invoicing_pools(client_id: str) -> dict[str, Any]:
+    return await _invoicing(invoicing.list_pools, client_id)
+
+
+# --- vendors ----------------------------------------------------------------------------------
+
+
+@viewer.get("/tracker/areas")
+def areas() -> list[str]:
+    """The standard plan areas, in order (also what a vendor's services are)."""
+    return list(tracker.AREAS)
+
+
+@viewer.get("/vendors")
+def list_vendors(q: str = "", area: str = "", status: str = "") -> list[dict[str, Any]]:
+    return _run(vendors.search, q, area, status)
+
+
+@viewer.get("/vendors/{vendor_id}")
+def get_vendor(vendor_id: str) -> dict[str, Any]:
+    return _run(vendors.get, vendor_id)
+
+
+@admin.post("/vendors", status_code=201)
+def create_vendor(body: vendors.VendorIn) -> dict[str, Any]:
+    return _run(vendors.create, body)
+
+
+@admin.put("/vendors/{vendor_id}")
+def update_vendor(vendor_id: str, body: vendors.VendorIn) -> dict[str, Any]:
+    return _run(vendors.update, vendor_id, body)
+
+
+@admin.delete("/vendors/{vendor_id}", status_code=204)
+def delete_vendor(vendor_id: str) -> None:
+    _run(vendors.delete, vendor_id)
 
 
 # --- proof ------------------------------------------------------------------------------------

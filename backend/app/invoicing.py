@@ -1,6 +1,7 @@
 """DP's quotation and invoicing app, through its agent API (app/api/agent/* in that repo).
 
-Only fixed flows exist there: find clients, read quotes and invoices, turn a quote into a draft
+Only fixed flows exist there: find clients, list a client's budget pools (MDF), read quotes
+and invoices, turn a quote into a draft
 invoice, push a draft invoice to Xero as a draft, refresh an invoice from Xero. The app does all
 the arithmetic; the hub only relays. The key (Settings > Invoicing app) travels in the
 Authorization header, never the URL, and errors never include it.
@@ -59,6 +60,11 @@ async def _call(method: str, path: str, params: dict[str, Any] | None = None,
 
 async def find_clients(q: str = "", **kw) -> dict:
     return await _call("GET", "clients", {"q": q.strip()[:100]}, **kw)
+
+
+async def list_pools(client_id: str, **kw) -> dict:
+    """The client's budget pools (e.g. MDF), as a tree with each pool's live balance."""
+    return await _call("GET", "pools", {"client_id": _ident(client_id, "client")}, **kw)
 
 
 async def list_quotes(client_id: str = "", status: str = "", q: str = "", **kw) -> dict:

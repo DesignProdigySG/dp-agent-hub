@@ -4,6 +4,7 @@ import { Dialog, fieldClass } from '../../components/Dialog'
 import { Button, Icon, formatWhen } from '../../components/ui'
 import {
   api,
+  type BudgetPool,
   type OpenItem,
   type PlanItem,
   type PlanStatus,
@@ -14,34 +15,17 @@ import {
 } from '../../lib/api'
 import { useHub } from '../../store/hub'
 import { useTracker } from '../../store/tracker'
+import { ClientPicker, PoolPicker, usePools } from './BillingPickers'
+import { ClientsLevel } from './ClientsLevel'
+import { AreaPicker, Section, daysToGo, eventDates, groupByClient, label, money, parseMoney, roundMoney, td, th } from './common'
+import { EventTiles } from './EventTiles'
 import { ProofPanel } from './ProofPanel'
-
-const label = 'mb-1.5 block text-xs font-medium text-on-surface-variant'
-const th = 'px-3 py-2 text-left text-xs font-medium text-on-surface-variant'
-const td = 'px-3 py-2 align-top'
+import { VendorPanel, VendorPicker, VendorsView } from './VendorsView'
 
 const PLAN_TONE: Record<PlanStatus, string> = {
   locked: 'bg-primary-container text-on-primary-container',
   estimate: 'bg-warning/20 text-on-surface',
   open: 'bg-surface-container-highest text-on-surface-variant',
-}
-
-/** Amounts as the hub stores them: two decimals, thousands separated. */
-function money(v: number | null | undefined) {
-  return v == null ? '' : v.toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-}
-
-/** '' → no amount; otherwise a non-negative number with at most two decimals. */
-function parseMoney(s: string): number | null | 'bad' {
-  const t = s.replace(/[,\s]/g, '')
-  if (!t) return null
-  return /^\d+(\.\d{1,2})?$/.test(t) ? Number(t) : 'bad'
-}
-
-function daysToGo(date: string | null) {
-  if (!date) return ''
-  const days = Math.round((new Date(date + 'T00:00:00').getTime() - new Date().setHours(0, 0, 0, 0)) / 86_400_000)
-  return days === 0 ? 'today' : days > 0 ? `in ${days} day${days === 1 ? '' : 's'}` : `${-days} days ago`
 }
 
 /** Hand edits go through the same update as the agent's, so they're logged and checked. */
@@ -57,21 +41,16 @@ const splitList = (s: string) =>
     .map((x) => x.trim())
     .filter(Boolean)
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <fieldset className="space-y-3 rounded-2xl border border-outline-variant px-3 pb-3 pt-1">
-      <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-on-surface-variant">{title}</legend>
-      {children}
-    </fieldset>
-  )
-}
-
-function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) {
+function EventForm({ ev, preset, onClose }: { ev?: TrackerEvent; preset?: { client: string; client_id: string }; onClose: () => void }) {
   const [form, setForm] = useState<TrackerEventIn>({
     id: ev?.id ?? '',
     name: ev?.name ?? '',
-    client: ev?.client ?? '',
+    client: ev?.client ?? preset?.client ?? '',
+    client_id: ev?.client_id ?? preset?.client_id ?? '',
+    pool_id: ev?.pool_id ?? '',
+    pool_name: ev?.pool_name ?? '',
     event_date: ev?.event_date ?? null,
+    end_date: ev?.end_date ?? null,
     status: ev?.status ?? 'active',
     notes: ev?.notes ?? '',
     currency: ev?.currency ?? 'SGD',
@@ -89,6 +68,7 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
   const [error, setError] = useState('')
   const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
   const badUrl = !!form.guest_list_url.trim() && !/^https?:\/\/\S+$/.test(form.guest_list_url.trim())
+  const badEnd = !!form.end_date && (!form.event_date || form.end_date < form.event_date)
   const save = async () => {
     setError('')
     const body = { ...form, quote_numbers: splitList(numbers.quotes), invoice_numbers: splitList(numbers.invoices) }
@@ -119,14 +99,29 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
             <input className={fieldClass} value={form.id} onChange={(e) => setForm({ ...form, id: slug(e.target.value) })} />
           </div>
         )}
+        <ClientPicker
+          name={form.client}
+          clientId={form.client_id}
+          onChange={(client, client_id) =>
+            // another client's pool doesn't carry over
+            setForm({ ...form, client, client_id, ...(client_id === form.client_id ? {} : { pool_id: '', pool_name: '' }) })
+          }
+        />
         <div className="flex flex-wrap gap-4">
-          <div className="min-w-48 flex-1">
-            <label className={label}>Client</label>
-            <input className={fieldClass} value={form.client} onChange={(e) => setForm({ ...form, client: e.target.value })} />
-          </div>
           <div>
             <label className={label}>Event date</label>
             <input type="date" className={fieldClass} value={form.event_date ?? ''} onChange={(e) => setForm({ ...form, event_date: e.target.value || null })} />
+          </div>
+          <div>
+            <label className={label}>End date (multi-day)</label>
+            <input
+              type="date"
+              className={fieldClass}
+              value={form.end_date ?? ''}
+              min={form.event_date ?? undefined}
+              onChange={(e) => setForm({ ...form, end_date: e.target.value || null })}
+            />
+            {badEnd && <p className="mt-1 text-xs text-error">{form.event_date ? 'Ends before it starts.' : 'Set the event date first.'}</p>}
           </div>
           <div className="w-24">
             <label className={label}>Currency</label>
@@ -183,10 +178,11 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
             <textarea rows={2} className={fieldClass} value={form.guest_notes} placeholder="VIPs, accessibility needs, dress code…" onChange={(e) => setForm({ ...form, guest_notes: e.target.value })} />
           </div>
         </Section>
-        <Section title="Billing references">
+        <Section title="Billing">
+          <PoolPicker clientId={form.client_id} poolId={form.pool_id} poolName={form.pool_name} onChange={(pool_id, pool_name) => setForm({ ...form, pool_id, pool_name })} />
           <div className="flex flex-wrap gap-3">
             <div className="min-w-40 flex-1">
-              <label className={label}>Client PO</label>
+              <label className={label}>Client PO (optional reference)</label>
               <input className={fieldClass} value={form.client_po} onChange={(e) => setForm({ ...form, client_po: e.target.value })} />
             </div>
             <div className="min-w-40 flex-1">
@@ -217,7 +213,7 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
           <Button variant="text" onClick={onClose}>
             Cancel
           </Button>
-          <Button onClick={save} disabled={!form.name.trim() || form.id.length < 2 || form.currency.length !== 3 || badUrl}>
+          <Button onClick={save} disabled={!form.name.trim() || form.id.length < 2 || form.currency.length !== 3 || badUrl || badEnd}>
             {ev ? 'Save' : 'Create'}
           </Button>
         </div>
@@ -226,34 +222,11 @@ function EventForm({ ev, onClose }: { ev?: TrackerEvent; onClose: () => void }) 
   )
 }
 
-/** The standard areas as chips to tick; a line can sit in several. */
-function AreaPicker({ all, value, onChange }: { all: string[]; value: string[]; onChange: (v: string[]) => void }) {
-  const legacy = value.filter((a) => !all.includes(a))
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {all.map((a) => {
-        const on = value.includes(a)
-        return (
-          <button
-            key={a}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onChange(on ? value.filter((x) => x !== a) : all.filter((x) => x === a || value.includes(x)))}
-            className={`rounded-full border px-3 py-1 text-xs ${on ? 'border-primary bg-primary-container font-medium text-on-primary-container' : 'border-outline-variant text-on-surface-variant hover:bg-surface'}`}
-          >
-            {on && <Icon name="check" className="!text-sm" />} {a}
-          </button>
-        )
-      })}
-      {legacy.length > 0 && <p className="w-full text-xs text-warning">Old area “{legacy.join(', ')}” isn't a standard one: pick the standard areas instead.</p>}
-    </div>
-  )
-}
-
 function PlanForm({ eventId, item, currency, areas, onClose }: { eventId: string; item?: PlanItem; currency: string; areas: string[]; onClose: () => void }) {
   const [form, setForm] = useState({ field: item?.field ?? '', value: item?.value ?? '', status: item?.status ?? ('open' as PlanStatus) })
   const [picked, setPicked] = useState<string[]>(item?.areas ?? [])
   const [costs, setCosts] = useState({ supplier_cost: money(item?.supplier_cost), client_cost: money(item?.client_cost) })
+  const [vendor, setVendor] = useState(item?.vendor ?? null)
   const [unlock, setUnlock] = useState(false)
   const [error, setError] = useState('')
   const locked = item?.status === 'locked'
@@ -279,6 +252,8 @@ function PlanForm({ eventId, item, currency, areas, onClose }: { eventId: string
             supplier_cost: parsed.supplier_cost === 'bad' ? null : parsed.supplier_cost,
             client_cost: parsed.client_cost === 'bad' ? null : parsed.client_cost,
             clear_costs: clear,
+            // only sent when it changed: '' takes the vendor off
+            ...((vendor?.id ?? '') !== (item?.vendor_id ?? '') ? { vendor_id: vendor?.id ?? '' } : {}),
           },
         ],
       })
@@ -301,6 +276,11 @@ function PlanForm({ eventId, item, currency, areas, onClose }: { eventId: string
         <div>
           <label className={label}>Value</label>
           <textarea rows={2} className={fieldClass} value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} />
+        </div>
+        <div>
+          <label className={label}>Vendor</label>
+          <VendorPicker value={vendor} onChange={setVendor} area={picked.find((a) => areas.includes(a))} />
+          {vendor?.status === 'avoid' && <p className="mt-1 text-xs text-error">This vendor is marked “avoid” in the vendor database.</p>}
         </div>
         <div>
           <label className={label}>Status</label>
@@ -403,12 +383,13 @@ function PlanTab({ snapshot, isAdmin }: { snapshot: TrackerSnapshot; isAdmin: bo
   const eventId = snapshot.event.id
   const [editing, setEditing] = useState<PlanItem | 'new' | null>(null)
   const [proofFor, setProofFor] = useState<string | null>(null)
+  const [vendorOpen, setVendorOpen] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
   const [error, setError] = useState('')
   const used = areas.filter((a) => plan.some((p) => p.areas.includes(a)))
   const shown = filter ? plan.filter((p) => p.areas.includes(filter)) : plan
   const proofLine = plan.find((p) => p.id === proofFor)
-  const cols = 8 + (isAdmin ? 1 : 0)
+  const cols = 9 + (isAdmin ? 1 : 0)
   let lastGroup = ''
   return (
     <div className="space-y-2">
@@ -432,6 +413,7 @@ function PlanTab({ snapshot, isAdmin }: { snapshot: TrackerSnapshot; isAdmin: bo
               <th className={th}>Areas</th>
               <th className={th}>Field</th>
               <th className={th}>Value</th>
+              <th className={th}>Vendor</th>
               <th className={th}>Status</th>
               <th className={`${th} text-right`}>Supplier cost</th>
               <th className={`${th} text-right`}>Client cost</th>
@@ -469,6 +451,17 @@ function PlanTab({ snapshot, isAdmin }: { snapshot: TrackerSnapshot; isAdmin: bo
                   </td>
                   <td className={td}>{p.field}</td>
                   <td className={`${td} whitespace-pre-line`}>{p.value}</td>
+                  <td className={td}>
+                    {p.vendor && (
+                      <button
+                        className={`text-left text-sm underline decoration-dotted ${p.vendor.status === 'avoid' ? 'text-error' : ''}`}
+                        title={p.vendor.status === 'avoid' ? 'Marked avoid in the vendor database' : 'Open in the vendor database'}
+                        onClick={() => setVendorOpen(p.vendor!.id)}
+                      >
+                        {p.vendor.name}
+                      </button>
+                    )}
+                  </td>
                   <td className={td}>
                     <span className={`rounded-full px-2 py-0.5 text-xs ${PLAN_TONE[p.status]}`}>{p.status}</span>
                   </td>
@@ -512,12 +505,12 @@ function PlanTab({ snapshot, isAdmin }: { snapshot: TrackerSnapshot; isAdmin: bo
           {totals.lines_with_costs > 0 && !filter && (
             <tfoot>
               <tr className="border-t-2 border-outline-variant font-medium">
-                <td className={td} colSpan={4}>
+                <td className={td} colSpan={5}>
                   Total ({totals.currency}, excl. GST)
                 </td>
                 <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(totals.supplier_cost)}</td>
                 <td className={`${td} whitespace-nowrap text-right tabular-nums`}>{money(totals.client_cost)}</td>
-                <td className={td} colSpan={cols - 6} />
+                <td className={td} colSpan={cols - 7} />
               </tr>
             </tfoot>
           )}
@@ -537,6 +530,7 @@ function PlanTab({ snapshot, isAdmin }: { snapshot: TrackerSnapshot; isAdmin: bo
       {editing && (
         <PlanForm eventId={eventId} item={editing === 'new' ? undefined : editing} currency={totals.currency} areas={areas} onClose={() => setEditing(null)} />
       )}
+      {vendorOpen && <VendorPanel id={vendorOpen} onClose={() => setVendorOpen(null)} onChanged={() => useTracker.getState().select(eventId)} />}
       {proofLine && (
         <ProofPanel
           eventId={eventId}
@@ -692,9 +686,37 @@ function EventFacts({ ev }: { ev: TrackerEvent }) {
   )
 }
 
-/** The event tracker: each event's plan, what we're waiting on, and what changed. */
+/** The pool this event draws on, with its live balance from the invoicing app. */
+function Funding({ ev, clientCost }: { ev: TrackerEvent; clientCost: number }) {
+  const { pools, error } = usePools(ev.pool_id ? ev.client_id : '')
+  if (!ev.pool_id) return null
+  const pool: BudgetPool | undefined = pools.find((p) => p.id === ev.pool_id)
+  // only compared when both are in the same currency (pools are kept in SGD)
+  const short = pool && pool.currency === ev.currency && clientCost > pool.balance
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm">
+      <Icon name="savings" className="!text-base text-on-surface-variant" />
+      <span className="text-xs text-on-surface-variant">Funding</span>
+      <span>{ev.pool_name || pool?.name}</span>
+      {pool && (
+        <span className="text-on-surface-variant tabular-nums">
+          · {pool.currency} {roundMoney(pool.balance)} left
+        </span>
+      )}
+      {short && (
+        <span className="inline-flex items-center gap-1 text-error">
+          <Icon name="warning" className="!text-sm" />
+          the plan charges {ev.currency} {roundMoney(clientCost)}, more than the pool holds
+        </span>
+      )}
+      {error && <span className="text-xs text-on-surface-variant">(balance unavailable: {error})</span>}
+    </p>
+  )
+}
+
+/** The event tracker: clients → a client's events → one event's plan, open items and log. */
 export default function EventsView() {
-  const { events, loaded, selected, snapshot, error, load, select } = useTracker()
+  const { events, loaded, level, client, snapshot, error, load, goClients, goClient, goVendors } = useTracker()
   const isAdmin = useHub((s) => s.auth.authenticated)
   const [tab, setTab] = useState<'plan' | 'open' | 'log'>('plan')
   const [form, setForm] = useState<'new' | 'edit' | null>(null)
@@ -705,37 +727,69 @@ export default function EventsView() {
     return () => clearInterval(t)
   }, [load])
 
-  const ev = snapshot?.event
+  const group = groupByClient(events).find((g) => g.key === client)
+  const ev = level === 'event' ? snapshot?.event : undefined
   const open = snapshot?.open_items.filter((i) => i.status === 'open') ?? []
   const overdue = open.filter((i) => i.overdue).length
   const totals = snapshot?.totals
   const missingCosts = totals ? totals.missing_supplier_cost + totals.missing_client_cost : 0
+  // a new event made from a client's page starts with that client
+  const preset = group && level !== 'clients' ? { client: group.name, client_id: group.key.startsWith('id:') ? group.key.slice(3) : '' } : undefined
+  const crumb = 'rounded-full px-2 py-0.5 hover:bg-surface text-on-surface-variant'
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto rounded-3xl bg-surface-container p-4">
-      <header className="flex flex-wrap items-center gap-2">
+      <header className="flex flex-wrap items-center gap-1">
         <Icon name="event_note" />
-        <h1 className="text-lg font-semibold">Events</h1>
-        {events.length > 0 && (
-          <select className={`${fieldClass} !w-auto`} value={selected ?? ''} onChange={(e) => select(e.target.value)}>
-            {events.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.name}
-                {e.status === 'closed' ? ' (closed)' : ''}
-                {e.overdue ? ` · ${e.overdue} overdue` : ''}
-              </option>
-            ))}
-          </select>
-        )}
-        {isAdmin && (
-          <Button variant="tonal" className="ml-auto" onClick={() => setForm('new')}>
-            <Icon name="add" /> New event
-          </Button>
-        )}
+        <nav className="flex min-w-0 flex-wrap items-center gap-0.5 text-lg" aria-label="Breadcrumb">
+          {level === 'clients' ? (
+            <h1 className="px-2 font-semibold">Events</h1>
+          ) : (
+            <button className={crumb} onClick={goClients}>
+              Events
+            </button>
+          )}
+          {level === 'vendors' && (
+            <>
+              <Icon name="chevron_right" className="text-on-surface-variant" />
+              <h1 className="px-2 font-semibold">Vendors</h1>
+            </>
+          )}
+          {(level === 'events' || level === 'event') && group && (
+            <>
+              <Icon name="chevron_right" className="text-on-surface-variant" />
+              {level === 'events' ? (
+                <h1 className="px-2 font-semibold">{group.name || 'No client'}</h1>
+              ) : (
+                <button className={crumb} onClick={() => goClient(group.key)}>
+                  {group.name || 'No client'}
+                </button>
+              )}
+            </>
+          )}
+          {level === 'event' && ev && (
+            <>
+              <Icon name="chevron_right" className="text-on-surface-variant" />
+              <h1 className="truncate px-2 font-semibold">{ev.name}</h1>
+            </>
+          )}
+        </nav>
+        <span className="ml-auto flex gap-2">
+          {level !== 'vendors' && (
+            <Button variant="text" onClick={goVendors}>
+              <Icon name="storefront" /> Vendors
+            </Button>
+          )}
+          {isAdmin && level !== 'vendors' && level !== 'event' && (
+            <Button variant="tonal" onClick={() => setForm('new')}>
+              <Icon name="add" /> New event
+            </Button>
+          )}
+        </span>
       </header>
       {error && <p className="text-sm text-error">{error}</p>}
 
-      {loaded && !events.length && (
+      {loaded && !events.length && level !== 'vendors' && (
         <div className="mx-auto max-w-lg space-y-2 py-10 text-center text-sm text-on-surface-variant">
           <p className="text-base text-on-surface">No events yet.</p>
           <p>
@@ -744,6 +798,11 @@ export default function EventsView() {
           </p>
         </div>
       )}
+
+      {level === 'vendors' && <VendorsView />}
+      {(level === 'clients' || (level === 'events' && !group)) && <ClientsLevel />}
+      {level === 'events' && group && <EventTiles group={group} />}
+      {level === 'event' && !snapshot && <p className="text-sm text-on-surface-variant">Loading…</p>}
 
       {ev && snapshot && (
         <>
@@ -759,10 +818,11 @@ export default function EventsView() {
                 )}
               </div>
               <p className="text-sm text-on-surface-variant">
-                {[ev.client, ev.event_date && `${ev.event_date} (${daysToGo(ev.event_date)})`, ev.id].filter(Boolean).join(' · ')}
+                {[ev.client, ev.event_date && `${eventDates(ev)} (${daysToGo(ev.event_date)})`, ev.id].filter(Boolean).join(' · ')}
               </p>
               {ev.notes && <p className="mt-1 whitespace-pre-line text-sm">{ev.notes}</p>}
               <EventFacts ev={ev} />
+              <Funding ev={ev} clientCost={snapshot.totals.client_cost} />
               <div className="mt-1 flex flex-wrap items-center gap-3 text-xs">
                 <button className="inline-flex items-center gap-1 text-on-surface-variant underline" onClick={() => setEventProof(true)}>
                   <Icon name="attach_file" className="!text-sm" />
@@ -841,7 +901,7 @@ export default function EventsView() {
         </>
       )}
 
-      {form && <EventForm ev={form === 'edit' ? ev : undefined} onClose={() => setForm(null)} />}
+      {form && <EventForm ev={form === 'edit' ? ev : undefined} preset={form === 'new' ? preset : undefined} onClose={() => setForm(null)} />}
       {eventProof && ev && snapshot && (
         <ProofPanel eventId={ev.id} planItemId={null} title={ev.name} proofs={snapshot.proof} isAdmin={isAdmin} onClose={() => setEventProof(false)} />
       )}

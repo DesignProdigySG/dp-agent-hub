@@ -119,3 +119,23 @@ def test_the_ap_ar_preset_has_money_tools_only(client):
     assert sorted(t for t in agent.tools if risk[t] != "read") == [
         "hand_off", "invoicing_invoice_from_quote", "invoicing_push_to_xero"]
     assert "no flow" in agent.instructions.lower()
+
+
+def test_pools_are_read_per_client(connected):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"pools": [{"id": "p1", "name": "FY27 MDF",
+                                                    "balance": 12000}]})
+
+    out = run(invoicing.list_pools, handler, "c1")
+    assert out["pools"][0]["name"] == "FY27 MDF"
+    assert seen[0].url.path == "/api/agent/pools" and seen[0].url.params["client_id"] == "c1"
+    with pytest.raises(invoicing.InvoicingError, match="valid client"):
+        run(invoicing.list_pools, handler, "../x")
+
+
+def test_the_events_page_says_when_the_app_isnt_connected(client):
+    assert "Settings > Invoicing app" in client.get("/api/tracker/clients?q=acme").json()["error"]
+    assert "error" in client.get("/api/tracker/pools?client_id=c1").json()

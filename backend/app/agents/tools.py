@@ -38,6 +38,7 @@ from app import (
     invoicing,
     knowledge,
     tracker,
+    vendors,
     webfetch,
     websearch,
 )
@@ -195,9 +196,10 @@ async def draft_client_doc(content: str, runtime: ToolRuntime, start_over: bool 
 async def read_tracker(event_id: str = "") -> dict:
     """Read the event tracker. With no event_id, lists the events (id, name, client, date,
     open and overdue counts). With an event_id, returns the event (with its guests:
-    headcount and whether it is confirmed, dietary, guest list, notes; and its billing
-    references: PO, quote and invoice numbers, payment terms), its plan lines (id, areas,
-    field, value, status: locked / estimate / open, costs, proof), its open items (with ids,
+    headcount and whether it is confirmed, dietary, guest list, notes; its billing
+    references: PO, quote and invoice numbers, payment terms; and its funding: the client's
+    budget pool, pool_name), its plan lines (id, areas, field, value, status: locked /
+    estimate / open, costs, vendor, proof), its open items (with ids,
     who owes them, due dates, chase counts), the plan's totals and its recent change log.
     Read it before working on an event: it is the record of what has been agreed."""
     try:
@@ -206,6 +208,17 @@ async def read_tracker(event_id: str = "") -> dict:
         return await asyncio.to_thread(tracker.snapshot, event_id)
     except tracker.TrackerError as e:
         return {"error": str(e)}
+
+
+@tool
+async def find_vendors(query: str = "", area: str = "") -> dict:
+    """Search DP's vendor database: suppliers we've worked with, their services (standard
+    plan areas), contacts, payment terms, turnaround, rating, status (preferred / ok /
+    avoid), our notes on working with them, and their recent work on our events. query:
+    words in the name, contact, email or notes (empty lists all). area: one standard area,
+    e.g. "AV". Use a vendor's id as vendor_id on a plan line. Vendors marked avoid: say so,
+    don't recommend them."""
+    return await asyncio.to_thread(vendors.for_agent, query, area)
 
 
 @tool
@@ -222,9 +235,10 @@ async def update_tracker(event_id: str, source: str, summary: str, runtime: Tool
     line with areas (standard areas only, several if one supplier covers more than one) and
     a field. Set value and status; a locked value needs unlock: true. A line can carry
     supplier_cost (what DP pays) and client_cost (what DP charges), excl. GST in the event's
-    currency, exactly as stated in a quote or invoice, and proof_links (e.g. the email
-    thread). event: guests (headcount, headcount_status, dietary, guest_list_url,
-    guest_notes) and billing references (client_po, add_quote_numbers, add_invoice_numbers,
+    currency, exactly as stated in a quote or invoice, proof_links (e.g. the email thread)
+    and vendor_id (from find_vendors: who supplies the line; "" removes it). event: guests
+    (headcount, headcount_status, dietary, guest_list_url, guest_notes) and billing
+    references (client_po, add_quote_numbers, add_invoice_numbers,
     payment_terms); a confirmed headcount needs unlock: true to change. new_open_items:
     things now owed by someone (what, who_owes, due_date). open_item_updates: by id, mark
     done / cancelled, move the due date or record a chase. decision: what was decided, if
@@ -504,6 +518,7 @@ HUB_TOOLS: list[BaseTool] = [
     _tag(save_client_doc, "write", "Client library", None),
     _tag(draft_client_doc, "internal", "Client library", None),  # a draft publishes nothing
     _tag(read_tracker, "read", "Event tracker", None),
+    _tag(find_vendors, "read", "Event tracker", None),
     _tag(update_tracker, "write", "Event tracker", None),
     _tag(tracker_digest, "read", "Event tracker", None),
     _tag(invoicing_find_client, "read", "Invoicing app", None),

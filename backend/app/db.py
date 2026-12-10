@@ -433,11 +433,39 @@ class TrackerEvent(SQLModel, table=True):
     quote_numbers: list[str] = json_list_col()
     invoice_numbers: list[str] = json_list_col()
     payment_terms: str = ""
+    # the invoicing app's client and the budget pool (e.g. the client's MDF) the event draws
+    # on; the pool's name is kept so the event still reads well when the app can't be reached
+    client_id: str = ""
+    pool_id: str = ""
+    pool_name: str = ""
+    end_date: date | None = Field(default=None, sa_type=Date)  # multi-day events
     created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
     updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
 
 
 MONEY = Numeric(14, 2, asdecimal=False)
+
+
+class Vendor(SQLModel, table=True):
+    """A supplier DP works with, and what working with them is like. Plan lines link to one;
+    the events they worked on are worked out from those lines."""
+
+    __tablename__ = "vendor"
+
+    id: str = Field(default_factory=lambda: new_id("ven"), primary_key=True)
+    name: str = Field(index=True)
+    services: list[str] = json_list_col()  # standard plan areas (tracker.AREAS)
+    contact_name: str = ""
+    email: str = ""
+    phone: str = ""
+    website: str = ""
+    payment_terms: str = ""  # e.g. "50% deposit, balance 30 days after the event"
+    turnaround: str = ""  # e.g. "quotes in 2 working days; 3 weeks' notice for print"
+    rating: int | None = None  # 1-5
+    status: str = "ok"  # preferred | ok | avoid
+    notes: str = Field(default="", sa_type=Text)  # our experience working with them
+    created_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
 
 
 class PlanItem(SQLModel, table=True):
@@ -458,6 +486,7 @@ class PlanItem(SQLModel, table=True):
     # in the event's currency); either may be unknown
     supplier_cost: float | None = Field(default=None, sa_type=MONEY)
     client_cost: float | None = Field(default=None, sa_type=MONEY)
+    vendor_id: str | None = Field(default=None, index=True)  # who supplies it (Vendor)
     last_source: str = ""
     updated_at: datetime = Field(default_factory=utcnow, sa_type=TZ)
 

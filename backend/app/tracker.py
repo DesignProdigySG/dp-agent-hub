@@ -24,7 +24,16 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlmodel import col, select
 
-from app.db import OpenItem, PlanItem, TrackerChange, TrackerEvent, TrackerProof, audit, session
+from app.db import (
+    OpenItem,
+    PlanItem,
+    TrackerChange,
+    TrackerEvent,
+    TrackerProof,
+    Vendor,
+    audit,
+    session,
+)
 from app.events.schema import utcnow
 
 PlanStatus = Literal["locked", "estimate", "open"]
@@ -129,6 +138,12 @@ class EventIn(BaseModel):
     quote_numbers: list[str] = Field(default_factory=list, max_length=50)
     invoice_numbers: list[str] = Field(default_factory=list, max_length=50)
     payment_terms: str = Field(default="", max_length=200)
+    client_id: str = Field(default="", max_length=100,
+                           description="The invoicing app's client id (picked from its list)")
+    pool_id: str = Field(default="", max_length=100,
+                         description="The client's budget pool (e.g. MDF) this event draws on")
+    pool_name: str = Field(default="", max_length=300)
+    end_date: date | None = Field(default=None, description="Last day, for multi-day events")
 
     _url = field_validator("guest_list_url")(_url_or_empty)
 
@@ -173,6 +188,11 @@ class PlanChange(BaseModel):
                     "the current cost.")
     clear_costs: list[Literal["supplier_cost", "client_cost"]] = Field(
         default_factory=list, description="Costs to remove from this line (rarely needed)")
+    vendor_id: str | None = Field(
+        default=None, max_length=40,
+        description="Who supplies this line: a vendor id from find_vendors. Leave out to keep "
+                    "it; an empty string removes it. Only link a vendor that is clearly the "
+                    "one in the source.")
 
     @model_validator(mode="before")
     @classmethod
@@ -279,6 +299,7 @@ def create_event(body: EventIn) -> dict[str, Any]:
         if db.get(TrackerEvent, slug) is not None:
             raise TrackerError(f"There is already an event {slug!r}.", 409)
         ev = TrackerEvent(**{**body.model_dump(), "id": slug})
+        _check_dates(ev)
         db.add(ev)
         db.commit()
         db.refresh(ev)
@@ -287,7 +308,14 @@ def create_event(body: EventIn) -> dict[str, Any]:
 
 
 LOGGED_EVENT_FIELDS = ("headcount", "headcount_status", *EVENT_TEXT, "quote_numbers",
-                       "invoice_numbers")
+                       "invoice_numbers", "pool_name", "end_date")
+
+
+def _check_dates(ev: TrackerEvent) -> None:
+    if ev.end_date and ev.event_date and ev.end_date < ev.event_date:
+        raise TrackerError("The end date is before the event date.")
+    if ev.end_date and not ev.event_date:
+        raise TrackerError("Set the event date before an end date.")
 
 
 def _show(v: Any) -> str:
@@ -298,7 +326,7 @@ def _show(v: Any) -> str:
 
 
 def _event_line(name: str, old: Any, new: Any) -> str:
-    what = f"Event / {name.replace('_', ' ')}"
+    what = f"Event / {'funding' if name == 'pool_name' else name.replace('_', ' ')}"
     return f"{what}: {_show(new)}" if old in (None, "", []) else \
         f"{what}: {_show(old)} → {_show(new)}"
 
@@ -318,6 +346,7 @@ def update_event(event_id: str, body: EventIn) -> dict[str, Any]:
             if k in LOGGED_EVENT_FIELDS and getattr(ev, k) != v:
                 touched.append(_event_line(k, getattr(ev, k), v))
             setattr(ev, k, v)
+        _check_dates(ev)
         ev.updated_at = now
         db.add(ev)
         if touched:
@@ -330,17 +359,58 @@ def update_event(event_id: str, body: EventIn) -> dict[str, Any]:
 
 
 def list_events(today: date | None = None) -> list[dict[str, Any]]:
+    """Every event with the numbers its tile shows: open and overdue items, the plan's money
+    (totals), how many lines are locked, and locked lines with no proof."""
     today = today or local_today()
     with session() as db:
         events = db.exec(select(TrackerEvent)).all()
         items = db.exec(select(OpenItem).where(OpenItem.status == "open")).all()
+        lines = db.exec(select(PlanItem)).all()
+        proven = set(db.exec(select(TrackerProof.plan_item_id)
+                             .where(col(TrackerProof.plan_item_id).is_not(None))).all())
+    by_event: dict[str, list[PlanItem]] = {}
+    for p in lines:
+        by_event.setdefault(p.event_id, []).append(p)
     out = []
     for ev in events:
         mine = [i for i in items if i.event_id == ev.id]
+        plan = by_event.get(ev.id, [])
         out.append({**event_out(ev), "open_items": len(mine),
-                    "overdue": sum(1 for i in mine if i.due_date and i.due_date < today)})
+                    "overdue": sum(1 for i in mine if i.due_date and i.due_date < today),
+                    "totals": totals(plan, ev.currency), "lines": len(plan),
+                    "locked": sum(1 for p in plan if p.status == "locked"),
+                    "locked_without_proof": sum(1 for p in plan if p.status == "locked"
+                                                and p.id not in proven)})
     # active first, then soonest event date
     return sorted(out, key=lambda e: (e["status"] != "active", e["event_date"] or "9999"))
+
+
+def calendar(start: date, end: date, today: date | None = None) -> dict[str, Any]:
+    """What the Calendar shows from the tracker between two dates (inclusive): each event on
+    its days, and each open item on its due date."""
+    if end < start:
+        raise TrackerError("The end of the range is before its start.")
+    if (end - start).days > 400:
+        raise TrackerError("Ask for at most about a year at a time.")
+    today = today or local_today()
+    with session() as db:
+        events = db.exec(select(TrackerEvent).where(col(TrackerEvent.event_date).is_not(None),
+                                                    TrackerEvent.event_date <= end)).all()
+        due = db.exec(select(OpenItem).where(OpenItem.status == "open",
+                                             OpenItem.due_date >= start,
+                                             OpenItem.due_date <= end)).all()
+        names = {e.id: e.name for e in db.exec(select(TrackerEvent)).all()}
+    shown = [e for e in events if (e.end_date or e.event_date) >= start]
+    return {
+        "events": [{"id": e.id, "name": e.name, "client": e.client, "status": e.status,
+                    "event_date": e.event_date.isoformat(),
+                    "end_date": (e.end_date or e.event_date).isoformat()}
+                   for e in sorted(shown, key=lambda e: e.event_date)],
+        "due": [{"id": i.id, "event_id": i.event_id, "event_name": names.get(i.event_id, ""),
+                 "what": i.what, "who_owes": i.who_owes, "due_date": i.due_date.isoformat(),
+                 "overdue": i.due_date < today}
+                for i in sorted(due, key=lambda i: i.due_date)],
+    }
 
 
 def snapshot(event_id: str, today: date | None = None) -> dict[str, Any]:
@@ -353,6 +423,10 @@ def snapshot(event_id: str, today: date | None = None) -> dict[str, Any]:
                           .order_by(col(TrackerChange.at).desc()).limit(RECENT_CHANGES)).all()
         proofs = db.exec(select(TrackerProof).where(TrackerProof.event_id == ev.id)
                          .order_by(col(TrackerProof.created_at))).all()
+        used = {p.vendor_id for p in plan if p.vendor_id}
+        vendors = {v.id: {"id": v.id, "name": v.name, "status": v.status}
+                   for v in db.exec(select(Vendor).where(col(Vendor.id).in_(used)))} \
+            if used else {}
     order = {"open": 0, "done": 1, "cancelled": 2}
     by_line: dict[str | None, list[dict[str, Any]]] = {}
     for pr in proofs:
@@ -361,7 +435,8 @@ def snapshot(event_id: str, today: date | None = None) -> dict[str, Any]:
         "event": event_out(ev),
         "totals": totals(plan, ev.currency),
         "plan": [{**p.model_dump(mode="json"), "proof": by_line.get(p.id, []),
-                  "standard": all(a in AREAS for a in p.areas)}
+                  "standard": all(a in AREAS for a in p.areas),
+                  "vendor": vendors.get(p.vendor_id or "")}
                  for p in sorted(plan, key=lambda p: (_area_order(p.areas), _key(p.area),
                                                       _key(p.field)))],
         "proof": by_line.get(None, []),
@@ -475,6 +550,17 @@ def apply(event_id: str, *, source: str, summary: str = "",
                     what = name.replace("_", " ")
                     touched.append(f"{label}: {what} {_money(new)}" if before is None else
                                    f"{label}: {what} {_money(before)} → {_money(new)}")
+            if ch.vendor_id is not None and (ch.vendor_id.strip() or None) != item.vendor_id:
+                vid = ch.vendor_id.strip() or None
+                vendor = db.get(Vendor, vid) if vid else None
+                if vid and vendor is None:
+                    raise TrackerError(f"No vendor {vid!r}. find_vendors lists them with "
+                                       "their ids.")
+                old = db.get(Vendor, item.vendor_id) if item.vendor_id else None
+                item.vendor_id = vid
+                touched.append(f"{label}: vendor "
+                               + (f"{old.name} → " if old else "")
+                               + (vendor.name if vendor else "removed"))
             for link in ch.proof_links:
                 writes.append(TrackerProof(event_id=ev.id, plan_item_id=item.id, kind="link",
                                            url=link.url, note=_clean(link.note),

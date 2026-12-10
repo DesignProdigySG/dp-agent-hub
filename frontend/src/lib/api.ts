@@ -420,6 +420,14 @@ export interface TrackerEventIn {
   quote_numbers: string[]
   invoice_numbers: string[]
   payment_terms: string
+  /** The invoicing app's client id ('' when the client is only typed in). */
+  client_id: string
+  /** The client budget pool (e.g. MDF) in the invoicing app this event draws on. */
+  pool_id: string
+  /** Kept so the event still reads well when the invoicing app can't be reached. */
+  pool_name: string
+  /** Last day of a multi-day event (null: one day). */
+  end_date: string | null
 }
 
 export interface TrackerProof {
@@ -440,6 +448,11 @@ export interface TrackerEvent extends TrackerEventIn {
   updated_at: string
   open_items?: number
   overdue?: number
+  /** In the list only: what each tile shows. */
+  totals?: PlanTotals
+  lines?: number
+  locked?: number
+  locked_without_proof?: number
 }
 
 export interface PlanItem {
@@ -459,6 +472,8 @@ export interface PlanItem {
   supplier_cost: number | null
   /** What DP charges the client, excl. GST, in the event's currency. */
   client_cost: number | null
+  vendor_id: string | null
+  vendor: { id: string; name: string; status: VendorStatus } | null
   last_source: string
   updated_at: string
 }
@@ -527,10 +542,91 @@ export interface TrackerUpdate {
     supplier_cost?: number | null
     client_cost?: number | null
     clear_costs?: ('supplier_cost' | 'client_cost')[]
+    /** '' takes the vendor off the line; leave out to keep it. */
+    vendor_id?: string
   }[]
   new_open_items?: { what: string; who_owes: string; due_date: string | null }[]
   open_item_updates?: { id: string; status?: OpenStatus; due_date?: string | null; who_owes?: string; chased?: boolean }[]
   decision?: string
+}
+
+export type VendorStatus = 'preferred' | 'ok' | 'avoid'
+
+export interface VendorIn {
+  name: string
+  /** Standard plan areas they supply. */
+  services: string[]
+  contact_name: string
+  email: string
+  phone: string
+  website: string
+  payment_terms: string
+  turnaround: string
+  rating: number | null
+  status: VendorStatus
+  notes: string
+}
+
+export interface Vendor extends VendorIn {
+  id: string
+  created_at: string
+  updated_at: string
+  /** Plan lines that name this vendor. */
+  lines?: number
+}
+
+export interface VendorWork {
+  event_id: string
+  event: string
+  client: string
+  event_date: string | null
+  line_id: string
+  area: string
+  field: string
+  value: string
+  status: PlanStatus
+  supplier_cost: number | null
+  currency: string
+}
+
+export interface VendorDetail extends Vendor {
+  history: VendorWork[]
+  events: number
+}
+
+/** A client in the invoicing app. */
+export interface InvoicingClient {
+  id: string
+  name: string
+  default_currency?: string
+}
+
+/** A client budget pool (e.g. MDF) in the invoicing app, with its live balance in SGD. */
+export interface BudgetPool {
+  id: string
+  name: string
+  parent_pool_id: string | null
+  balance: number
+  currency: string
+}
+
+export interface CalendarEventDay {
+  id: string
+  name: string
+  client: string
+  status: 'active' | 'closed'
+  event_date: string
+  end_date: string
+}
+
+export interface CalendarDue {
+  id: string
+  event_id: string
+  event_name: string
+  what: string
+  who_owes: string
+  due_date: string
+  overdue: boolean
 }
 
 export interface ScenePiece {
@@ -669,6 +765,19 @@ export const api = {
   addProofLink: (id: string, body: { url: string; note: string; plan_item_id: string }) =>
     request<TrackerProof>('POST', `/tracker/events/${id}/proof/link`, body),
   removeProof: (proofId: string) => request<void>('DELETE', `/tracker/proof/${proofId}`),
+  trackerCalendar: (from: string, to: string) =>
+    request<{ events: CalendarEventDay[]; due: CalendarDue[] }>('GET', `/tracker/calendar?from=${from}&to=${to}`),
+  /** Both answer { error } (not a failure) when the invoicing app isn't connected. */
+  invoicingClients: (q: string) => request<{ clients?: InvoicingClient[]; error?: string }>('GET', `/tracker/clients?q=${encodeURIComponent(q)}`),
+  invoicingPools: (clientId: string) =>
+    request<{ pools?: BudgetPool[]; error?: string }>('GET', `/tracker/pools?client_id=${encodeURIComponent(clientId)}`),
+  trackerAreas: () => request<string[]>('GET', '/tracker/areas'),
+  vendors: (q = '', area = '', status = '') =>
+    request<Vendor[]>('GET', `/vendors?${new URLSearchParams({ q, area, status }).toString()}`),
+  vendor: (id: string) => request<VendorDetail>('GET', `/vendors/${id}`),
+  createVendor: (body: VendorIn) => request<Vendor>('POST', '/vendors', body),
+  updateVendor: (id: string, body: VendorIn) => request<Vendor>('PUT', `/vendors/${id}`, body),
+  removeVendor: (id: string) => request<void>('DELETE', `/vendors/${id}`),
   /** `selected`: approve only these (tool calls by position, a workflow's picks by ID); the rest go back with the comment. */
   decide: (id: string, approved: boolean, comment: string, edits?: Record<number, Record<string, unknown>>, choice?: string, selected?: number[]) =>
     request<ApprovalOut>('POST', `/approvals/${id}/decision`, { approved, comment, edits, choice, selected }),
